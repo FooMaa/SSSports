@@ -165,14 +165,17 @@ _COUNTRY_CODES = {"RU": "RUS", "NL": "NED", "US": "USA", "CA": "CAN", "NO": "NOR
                   "KR": "KOR", "SE": "SWE", "CH": "SUI", "FR": "FRA", "AT": "AUT"}
 _CITY_ALIASES = {"коломна": "Kolomna", "челябинск": "Chelyabinsk", "москва": "Moscow",
                  "иркутск": "Irkutsk", "санктпетербург": "Saint Petersburg", "киров": "Kirov",
-                 "кемерово": "Kemerovo", "хельсинки": "Helsinki"}
+                 "кемерово": "Kemerovo", "вологда": "Vologda", "минск": "Minsk", "хельсинки": "Helsinki"}
 # Named aliases only where the two catalogs identify the same oval.
 _ISU_NAMES = {1: "Utah Olympic Oval", 5: "Olympic Oval", 9: "Thialf",
               57: "Uralskaya Molniya", 58: "Arena Lodowa", 60: "Oulunkylän Liikuntapuisto",
               83: "Skating Palace Krylatskoe", 101: "Kometa", 191: "Vår Energi Arena Sørmarka"}
 _LOCAL_VENUES = {
-    237: ("Ледовый дворец «Кузбасс»", "Kemerovo (RUS)", "ЕГРН / МГИС Кемерово"),
-    287: ("Ледовый дворец «Байкал»", "Irkutsk (RUS)", "Ледовый дворец «Байкал»"),
+    257: ("Открытый", "Стадион им. Б. А. Шилкова", "Saint Petersburg (RUS)", "Дирекция спортсооружений СПб"),
+    75: ("Открытый", "Стадион «Динамо»", "Kirov (RUS)", "ГТРК Вятка"),
+    238: ("Открытый", "Стадион «Локомотив»", "Vologda (RUS)", "Вологда Регион"),
+    237: ("Крытый", "Ледовый дворец «Кузбасс»", "Kemerovo (RUS)", "ЕГРН / МГИС Кемерово"),
+    287: ("Крытый", "Ледовый дворец «Байкал»", "Irkutsk (RUS)", "Ледовый дворец «Байкал»"),
 }
 
 
@@ -202,8 +205,8 @@ def resolve_venue(location, track_id, tracks, isu):
         candidates = [row for row in candidates if name_key(row.get("city", "")) == lookup]
     if len(candidates) != 1:
         if track and track.id in _LOCAL_VENUES:
-            name, city, source = _LOCAL_VENUES[track.id]
-            return Venue(track, name, "Крытый", city=city, source=source)
+            kind, name, city, source = _LOCAL_VENUES[track.id]
+            return Venue(track, name, kind, city=city, source=source)
         city = f"{place} ({track.country})" if track and track.country and not country else location
         return Venue(track, track.name if track else location, city=city)
     row = candidates[0]
@@ -221,6 +224,69 @@ def resolve_venue(location, track_id, tracks, isu):
     kind = ("Открытый" if outdoor else "Крытый") if isinstance(outdoor, bool) else None
     return Venue(track, row.get("name") or location, kind, number(row.get("altitude"), -400, 5000),
                  (lat, lon) if lat is not None and lon is not None else None, source="ISU")
+
+
+# Known SSR ovals remain available on first launch without a network connection.
+_OFFLINE_TRACKS = {
+    57: ("Chelyabinsk", "RUS", "Крытый"), 83: ("Moscow", "RUS", "Крытый"),
+    101: ("Kolomna", "RUS", "Крытый"), 96: ("Minsk", "BLR", "Крытый"),
+    102: ("Changchun", "CHN", "Крытый"), 60: ("Helsinki", "FIN", "Открытый"),
+    1: ("Salt Lake City", "USA", "Крытый"), 5: ("Calgary", "CAN", "Крытый"),
+    9: ("Heerenveen", "NED", "Крытый"),
+    **{key: (location_parts(city)[0], "RUS", kind) for key, (kind, _, city, _) in _LOCAL_VENUES.items()},
+}
+
+
+def kind_catalog(tracks, isu):
+    result = {}
+    for track in tracks.values():
+        venue = resolve_venue(track.name, track.id, tracks, isu)
+        if venue.kind:
+            result[str(track.id)] = [track.name, track.country, venue.kind]
+    return result
+
+
+def known_kind(data, location, track_id=None):
+    catalog = data.get("track_kinds", {})
+    if track_id:
+        entry = catalog.get(str(track_id)) or _OFFLINE_TRACKS.get(track_id)
+        return entry[2] if entry else None
+    if location in data.get("resolved_rinks", {}):
+        return data["resolved_rinks"][location]
+    if "|" in location:
+        return None
+    place, country = location_parts(location)
+    lookup = name_key(_CITY_ALIASES.get(name_key(place), place))
+    country = _COUNTRY_CODES.get(country, country)
+    entries = {str(k): v for k, v in _OFFLINE_TRACKS.items()}
+    entries.update(catalog)
+    kinds = {kind for name, code, kind in entries.values()
+             if (not country or country == code) and name_key(name) == lookup}
+    return kinds.pop() if len(kinds) == 1 else None
+
+
+def race_kind(data, race):
+    config = data.get("start_conditions", {})
+    location = race.get("location", "")
+    reference = "|".join((str(race["distance"]), race["date"], location))
+    override = config.get("references", {}).get(reference, {}).get("kind")
+    if override in ("Крытый", "Открытый"):
+        return override
+    # A future rink selected by city must not reclassify a known historical oval.
+    actual = race.get("kind") or known_kind(data, location, race.get("track_id"))
+    if actual:
+        return actual
+    selected = config.get("rinks", {}).get(location, {}).get("kind")
+    return selected if selected in ("Крытый", "Открытый") else None
+
+
+def target_kind(data, rink):
+    override = data.get("start_conditions", {}).get("rinks", {}).get(rink, {}).get("kind")
+    if override in ("Крытый", "Открытый"):
+        return override
+    if data.get("demo"):
+        return "Крытый"
+    return known_kind(data, rink)
 
 
 def three_year_start(today):

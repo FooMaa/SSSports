@@ -5,7 +5,7 @@ from tkinter import messagebox, ttk
 from uuid import uuid4
 
 from . import storage
-from .theme import MINT, INK
+from .theme import CORAL, GOLD, INK, LILAC, MINT, SKY
 from .training import (BLOCKS, SPORTS, block_text, combine, describe, imported_activities, make_block,
                        numeric, pulse, validate_entry)
 
@@ -42,14 +42,14 @@ def render(app, *, bg, card, muted, accent, font):
     ttk.Button(header, text="+ Тренировка", style="Accent.TButton", command=edit).pack(side="right")
     for box in (period, sport):
         box.pack(side="right", padx=(0, 8))
-    navy = "#112e55"
+    navy = "#193463"
     top = tk.Frame(app.body, bg=navy, padx=16, pady=10)
     top.pack(fill="x")
     stats = []
     for i, caption in enumerate(("Занятия", "Время", "Круги", "Тоннаж", "Нагрузка")):
         top.grid_columnconfigure(i, weight=1, uniform="stats")
         app.label(top, caption, 9, tone="#c6dbf3", bg=navy).grid(row=0, column=i, sticky="w")
-        value = app.label(top, "", 14, bold=True, tone=MINT if i in (0, 4) else card, bg=navy)
+        value = app.label(top, "", 14, bold=True, tone=(MINT, SKY, LILAC, GOLD, CORAL)[i], bg=navy)
         value.grid(row=1, column=i, sticky="w")
         stats.append(value)
     if not imports:
@@ -130,9 +130,6 @@ def render(app, *, bg, card, muted, accent, font):
     delete = ttk.Button(buttons, text="Удалить запись", command=remove)
     delete.pack(side="left", padx=8)
     ttk.Button(buttons, text="К анализу", command=lambda: app.show("Анализ")).pack(side="right")
-    if not app.data.get("demo"):
-        ttk.Button(buttons, text="Обновить Garmin", command=lambda: app.refresh(refresh_races=False)).pack(
-            side="right", padx=8)
 
     def filter_rows(_=None):
         app.diary_period, app.diary_sport = period.get(), sport.get()

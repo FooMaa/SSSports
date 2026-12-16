@@ -10,9 +10,11 @@ import webbrowser
 from . import analysis_view, diary_view, storage
 from .training import make_block, training_days
 from .model import clock_time, forecast
-from .sources import GARMIN_KEY_PAGE, SourceError, sync_garmin, sync_skater
+from .venues import race_kind, target_kind
+from .sources import (GARMIN_HISTORY_DAYS, GARMIN_KEY_PAGE, ZONES, SourceError, garmin_overview,
+                      sync_local_garmin, sync_skater)
 
-from .theme import (ACCENT, BG, BLUE, CARD, INK, LINE, MUTED, NAVY, banner, configure,
+from .theme import (ACCENT, BG, BLUE, CARD, INK, INTENSITIES, LINE, METRICS, MUTED, NAVY, banner, configure,
                     font, logo, scroll_page, skating_art)
 
 
@@ -21,6 +23,12 @@ class App:
         self.root = root
         self.data = storage.load() if profile is None else profile
         self.key = None
+        self.key_saved = False
+        self.garmin_error = ""
+        self.pending_refresh = None
+        self.pending_weather = False
+        self.analysis_section = "Разница в секундах"
+        self.remember_key = tk.BooleanVar(value=self.data.get("remember_key", True))
         self.events = queue.Queue()
         self.busy = False
         self.open_panel = "Прогноз"
@@ -49,15 +57,22 @@ class App:
             button = ttk.Button(nav, text=name, command=lambda panel=name: self.show(panel))
             button.pack(side="left", padx=3)
             self.nav_buttons[name] = button
-        status = ttk.Label(root, textvariable=self.status, style="Status.TLabel", padding=(24, 4))
-        status.pack(side="bottom", fill="x")
+        footer = tk.Frame(root, bg=BG, padx=24, pady=5)
+        footer.pack(side="bottom", fill="x")
+        self.garmin_button = ttk.Button(footer, text="Обновить Garmin", command=lambda: self.refresh(refresh_races=False))
+        status = ttk.Label(footer, textvariable=self.status, style="Status.TLabel", padding=(0, 4))
+        self.status_label = status
+        status.pack(side="left", fill="x", expand=True)
         status.bind("<Configure>", lambda e: status.configure(wraplength=max(400, e.width - 55)))
         self.body = tk.Frame(root, bg=BG, padx=24, pady=14)
         self.body.pack(fill="both", expand=True)
         self.show()
         root.after(100, self.poll)
-        if self.data.get("garmin_linked"):
+        if self.data.get("garmin_linked") and self.remember_key.get():
             self.run("Проверяем подключение Garmin…", storage.read_key, self.key_loaded)
+        elif self.data.get("garmin_linked"):
+            self.status.set("Введите ключ в «Источниках», чтобы обновить Garmin.")
+            self.update_rinks()
 
     def label(self, parent, text, size=11, *, tone=INK, bold=False, bg=BG, **kwargs):
         return tk.Label(parent, text=text, fg=tone, bg=bg,
@@ -97,21 +112,41 @@ class App:
                     done(result)
                 except OSError:
                     self.status.set("Не удалось сохранить данные профиля.")
+        if not self.busy and self.pending_refresh:
+            options, self.pending_refresh = self.pending_refresh, None
+            self.refresh(**options)
+        if not self.busy and self.pending_weather:
+            self.pending_weather = False
+            if self.open_panel in ("Прогноз", "Анализ") and self.data.get("skater"):
+                analysis_view.update_weather(self, date.today())
         self.root.after(100, self.poll)
 
     def key_loaded(self, key):
         self.key = key
-        self.status.set("")
-        if key and (not self.data.get("activity_import") or self.data.get("garmin_date") != date.today().isoformat()):
+        self.key_saved = bool(key)
+        self.status.set("" if key else "Сохранённый ключ Garmin недоступен. Проверьте раздел «Источники».")
+        if key and (not self.data.get("garmin_report") or self.data.get("garmin_date") != date.today().isoformat()):
             self.refresh(refresh_races=False)
         elif self.open_panel in ("Источники", "Анализ"):
             self.show()
-        elif self.open_panel == "Прогноз" and self.data.get("skater") and self.data.get("start_conditions"):
-            analysis_view.update_weather(self, date.today())
+        else:
+            self.update_rinks()
+
+    def update_rinks(self, *, force=False):
+        if not self.data.get("skater") or self.busy:
+            return
+        if self.open_panel == "Прогноз" and self.data.get("start_conditions"):
+            analysis_view.update_weather(self, date.today(), force=force)
+        elif self.open_panel != "Анализ":
+            analysis_view.update_catalog(self, date.today())
 
     def show(self, panel=None):
         if panel:
             self.open_panel = panel
+        if self.data.get("garmin_linked") and not self.data.get("demo"):
+            self.garmin_button.pack(side="right", padx=(8, 0), before=self.status_label)
+        else:
+            self.garmin_button.pack_forget()
         for name, button in self.nav_buttons.items():
             button.configure(style="Selected.TButton" if name == self.open_panel else "Nav.TButton")
         for child in self.body.winfo_children():
@@ -154,39 +189,108 @@ class App:
         else:
             self.skater_form(box)
 
+    def copy_key(self):
+        if not self.key:
+            self.status.set("Сначала подключите Garmin.")
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.key)
+        except tk.TclError:
+            self.status.set("Не удалось скопировать ключ. Буфер обмена недоступен.")
+            return
+        self.status.set("Ключ Garmin скопирован. Через 30 секунд приложение очистит его из буфера обмена.")
+        if getattr(self, "clipboard_timer", None):
+            self.root.after_cancel(self.clipboard_timer)
+        key = self.key
+
+        def clear():
+            self.clipboard_timer = None
+            try:
+                if self.root.clipboard_get() == key:
+                    self.root.clipboard_clear()
+                    self.status.set("Ключ Garmin удалён из буфера обмена.")
+            except tk.TclError:
+                pass
+
+        self.clipboard_timer = self.root.after(30000, clear)
+
+    def toggle_key(self):
+        if not self.key:
+            return
+        remember = self.remember_key.get()
+        if self.busy:
+            self.remember_key.set(self.key_saved)
+            self.status.set("Дождитесь окончания загрузки, чтобы изменить хранение ключа.")
+            return
+        ok = storage.write_key(self.key) if remember else storage.delete_key()
+        if not ok:
+            self.remember_key.set(self.key_saved)
+            self.status.set("Не удалось изменить хранение ключа. Проверьте системное хранилище.")
+            return
+        self.key_saved = remember
+        self.data["remember_key"] = remember
+        storage.save(self.data)
+        self.status.set("Ключ сохранён." if remember else "Сохранённый ключ удалён. До выхода он доступен в приложении.")
+        self.show()
+
+    def key_controls(self, parent):
+        tools = tk.Frame(parent, bg=CARD)
+        tools.pack(fill="x", pady=(0, 10))
+        ttk.Checkbutton(tools, text="Запомнить ключ на этом компьютере", variable=self.remember_key,
+                        command=self.toggle_key).pack(side="left")
+        if self.key:
+            ttk.Button(tools, text="Скопировать ключ", command=self.copy_key).pack(side="left", padx=12)
+
     def garmin_form(self, parent):
-        self.label(parent, "Войдите на сайте Garmin, создайте Personal API Key и вставьте его сюда.",
+        prompt = ("Ключ уже подключён. Для замены вставьте новый Personal API Key."
+                  if self.key else "Войдите на сайте Garmin, создайте Personal API Key и вставьте его сюда.")
+        self.label(parent, prompt,
                    bg=CARD, tone=MUTED, wraplength=490, justify="left").pack(fill="x", pady=(0, 10))
         ttk.Button(parent, text="Открыть Garmin Connect", command=lambda: webbrowser.open(GARMIN_KEY_PAGE)).pack(
             anchor="w", pady=(0, 10))
-        entry = ttk.Entry(parent, show="•", font=font(10))
+        if not self.data.get("garmin_linked"):
+            self.key_controls(parent)
+        entry = ttk.Entry(parent, show="•", font=font(10), exportselection=False)
         entry.pack(fill="x", pady=(0, 10))
-        ttk.Button(parent, text="Подключить Garmin", style="Accent.TButton",
+        ttk.Button(parent, text="Заменить ключ" if self.key else "Подключить Garmin", style="Accent.TButton",
                    command=lambda: self.connect(entry.get().strip())).pack(anchor="w")
         entry.bind("<Return>", lambda _: self.connect(entry.get().strip()))
 
     def connect(self, key):
         previous = self.data if key == self.key else None
+        first_connection = not self.data.get("garmin_linked")
+        remember = self.remember_key.get()
 
         def work():
-            update, errors = sync_garmin(key, date.today(), previous=previous)
-            return update, errors, storage.write_key(key)
+            try:
+                update, errors = sync_local_garmin(key, date.today(), previous=previous, remember=remember)
+            except SourceError as exc:
+                # Keep the first key for a retry during an outage. A replacement
+                # must authenticate before it can supersede an existing key.
+                if not first_connection or exc.status not in (429, 500, 502, 503, 504) or (remember and storage.read_key()):
+                    raise
+                return {}, [], remember and storage.write_key(key), str(exc)
+            return update, errors, remember and storage.write_key(key), ""
 
         def done(result):
-            update, errors, saved = result
+            update, errors, saved, self.garmin_error = result
             settings = dict(self.data)
             if settings.get("demo"):
                 settings = {}
-            settings.update(update, garmin_linked=True)
+            settings.update(update, garmin_linked=True, remember_key=saved)
+            self.remember_key.set(saved)
             storage.save(settings)
-            self.data, self.key = settings, key
-            notices = ["Garmin подключён."]
+            self.data, self.key, self.key_saved = settings, key, saved
+            notices = [self.garmin_error or "Garmin подключён."]
             if errors:
                 notices.append("Часть истории Garmin пока недоступна: " + ", ".join(errors) + ".")
-            if not saved:
+            if not remember:
+                notices.append("Ключ доступен до закрытия приложения.")
+            elif not saved:
                 notices.append("Ключ доступен до закрытия приложения: системное хранилище недоступно.")
             self.status.set(" ".join(notices))
-            self.open_panel = "Прогноз"
+            self.open_panel = "Источники" if self.garmin_error else "Прогноз"
             self.show()
 
         self.run("Загружаем историю Garmin за два года. Первый импорт может занять несколько минут…", work, done)
@@ -213,33 +317,45 @@ class App:
             self.status.set("Загружено забегов: " + str(len(athlete["races"])) +
                             (". Только рекорды на дистанциях: " + ", ".join(errors) if errors else ""))
             self.show("Прогноз")
+            self.update_rinks()
 
         self.run("Загружаем историю забегов…", lambda: sync_skater(link), done)
 
-    def refresh(self, *, refresh_races=True):
+    def refresh(self, *, refresh_races=True, full=False):
         if self.data.get("demo"):
             self.status.set("Демо использует вымышленные данные.")
             return
-        skater = self.data.get("skater", {})
-        key = self.key
-        previous = self.data
-        if not key and not refresh_races:
-            self.status.set("Для обновления Garmin подключите ключ в разделе «Источники».")
+        if self.busy:
+            queued = self.pending_refresh or {}
+            self.pending_refresh = {"refresh_races": refresh_races or queued.get("refresh_races", False),
+                                    "full": full or queued.get("full", False)}
+            self.status.set("Обновление Garmin начнётся после текущей операции.")
             return
+        skater = self.data.get("skater", {})
+        current_key = self.key
+        remember = self.remember_key.get()
+        previous = self.data
 
         def work():
             result, notices = {}, []
+            key = current_key or (storage.read_key() if remember else None)
+            error = ""
             if key:
                 try:
-                    update, errors = sync_garmin(key, date.today(), previous=previous)
+                    update, errors = sync_local_garmin(key, date.today(), previous=previous, full=full, remember=remember)
                     result.update(update)
-                    notices.append("Garmin обновлён.")
+                    pages = update["garmin_report"]["Тренировки"]["pages"]
+                    notices.append(f"Garmin · страниц тренировок с данными — {pages}.")
                     if errors:
-                        notices.append("Часть истории Garmin пока недоступна: " + ", ".join(errors) + ".")
+                        notices.append("История загружена частично. Подробнее в «Источниках».")
+                    else:
+                        notices.append("Все разделы обновлены.")
                 except SourceError as exc:
-                    notices.append(str(exc))
-            elif refresh_races:
-                notices.append("Для обновления Garmin подключите ключ в разделе «Источники».")
+                    error = str(exc)
+            else:
+                error = "Ключ Garmin недоступен. Проверьте подключение в разделе «Источники»."
+            if error:
+                notices.append(error)
             if refresh_races and skater:
                 try:
                     athlete, errors = sync_skater(skater["link"])
@@ -253,21 +369,51 @@ class App:
                         notices.append("История недоступна на дистанциях: " + ", ".join(errors) + ".")
                 except SourceError as exc:
                     notices.append(str(exc))
-            return result, " ".join(notices)
+            return result, " ".join(notices), key, error
 
         def done(update):
-            result, status = update
-            self.data.update(result)
-            storage.save(self.data)
+            result, status, key, self.garmin_error = update
+            if key and not current_key:
+                self.key, self.key_saved = key, True
+            if result:
+                self.data.update(result)
+                storage.save(self.data)
             self.status.set(status)
-            self.show()
-            if self.open_panel == "Прогноз" and self.data.get("skater") and self.data.get("start_conditions"):
-                analysis_view.update_weather(self, date.today(), force=refresh_races)
+            if result or self.open_panel == "Источники":
+                self.show()
+            self.update_rinks(force=refresh_races)
 
-        status = "Обновляем источники…"
-        if key and not previous.get("garmin_coverage"):
+        status = "Обновляем Garmin и забеги…" if refresh_races else "Обновляем все разделы Garmin…"
+        if full or not previous.get("garmin_coverage"):
             status = "Загружаем историю Garmin за два года. Первый импорт может занять несколько минут…"
         self.run(status, work, done)
+
+    def garmin_report(self, parent):
+        report = self.data.get("garmin_report", {})
+        grid = tk.Frame(parent, bg=CARD)
+        grid.pack(fill="x")
+        rows = [("Раздел", "Дни истории", "Найдено", "Последняя запись", "Загрузка")]
+        for name, covered, count, last in garmin_overview(self.data, date.today()):
+            info = report.get(name, {})
+            found = f"{count} зан." if name == "Тренировки" else f"{count} дн."
+            status = "Нет отчёта" if not info else info.get("error") or f'{info["days"]} дн.'
+            if name == "Тренировки" and info and not info.get("error"):
+                status += f' · {info.get("pages", 0)} стр.'
+            rows.append((name, f"{covered} / {GARMIN_HISTORY_DAYS}", found,
+                         date.fromisoformat(last).strftime("%d.%m.%Y") if last else "—", status))
+        zones = report.get(ZONES, {})
+        rows.append((ZONES, "—", str(zones.get("count", "—")), "—",
+                     zones.get("error") or ("Обновлены" if zones else "Нет отчёта")))
+        for i, row in enumerate(rows):
+            tint = "#e4edf8" if i == 0 else "#f3f7fc" if i % 2 == 0 else CARD
+            for j, text in enumerate(row):
+                grid.grid_columnconfigure(j, weight=1, uniform="stats")
+                failed = j == 4 and report.get(row[0], {}).get("error")
+                self.label(grid, text, 9, bg=tint, tone="#aa4426" if failed else INK, bold=i == 0,
+                           wraplength=150, justify="left", padx=6, pady=5).grid(row=i, column=j, sticky="nsew")
+        self.label(parent, "Дни истории показывают проверенные даты, даже если в них нет измерений. "
+                   "Последняя колонка относится к последней загрузке. При ошибке прежние записи сохраняются.",
+                   9, bg=CARD, tone=MUTED, wraplength=820, justify="left").pack(fill="x", pady=(6, 14))
 
     def source_panel(self):
         self.label(self.page, "Источники данных", 24, bold=True).pack(fill="x")
@@ -275,16 +421,26 @@ class App:
         health.pack(fill="x", pady=12)
         self.label(health, "Garmin Connect", 15, bg=CARD, bold=True).pack(fill="x")
         if self.data.get("garmin_date"):
-            self.label(health, "Последняя синхронизация: " + self.data["garmin_date"],
+            stamp = self.data.get("garmin_updated", self.data["garmin_date"]).replace("T", " ")
+            self.label(health, "Последняя загрузка данных · " + stamp,
                        10, bg=CARD, tone=MUTED).pack(fill="x", pady=(3, 10))
         if not self.data.get("demo"):
-            dates = [day for day, metrics in self.data.get("daily", {}).items()
-                     if any(key not in ("load", "minutes", "activities") or bool(value) for key, value in metrics.items())]
-            if dates:
-                first = date.fromisoformat(min(dates)).strftime("%d.%m.%Y")
-                last = date.fromisoformat(max(dates)).strftime("%d.%m.%Y")
-                self.label(health, f"Дни с данными Garmin: {len(dates)}  ·  {first} — {last}",
-                           10, bg=CARD, tone=MUTED).pack(fill="x", pady=(0, 8))
+            key_status = ("Ключ сохранён в системном хранилище этого компьютера." if self.key_saved
+                          else "Ключ доступен до закрытия приложения." if self.key
+                          else "Сохранённый ключ пока недоступен." if self.remember_key.get()
+                          else "Ключ не сохранён. Для обновления введите его снова.")
+            self.label(health, key_status, 10, bg=CARD, tone=ACCENT if self.key_saved else MUTED).pack(fill="x")
+            self.key_controls(health)
+            if self.garmin_error:
+                self.label(health, self.garmin_error, 10, tone="#aa4426", bg=CARD,
+                           wraplength=825, justify="left").pack(fill="x", pady=6)
+            actions = tk.Frame(health, bg=CARD)
+            actions.pack(fill="x", pady=(10, 12))
+            ttk.Button(actions, text="Обновить последние дни", style="Accent.TButton",
+                       command=lambda: self.refresh(refresh_races=False)).pack(side="left")
+            ttk.Button(actions, text="Перезагрузить два года",
+                       command=lambda: self.refresh(refresh_races=False, full=True)).pack(side="left", padx=8)
+            self.garmin_report(health)
             self.garmin_form(health)
         athlete = self.card(self.page)
         athlete.pack(fill="x", pady=(0, 12))
@@ -311,6 +467,9 @@ class App:
                 return
             storage.save({})
             self.key = None
+            self.key_saved = False
+            self.remember_key.set(True)
+            self.garmin_error = ""
             self.data = {}
             self.comparison_race = None
             self.rink_weather.clear()
@@ -324,7 +483,7 @@ class App:
         races = [
             {"distance": distance, "seconds": seconds * (1 + (offset % 5 - 2) * 0.006),
              "date": (today - timedelta(days=offset)).isoformat(),
-             "location": "Демо-каток"}
+             "location": "Демо-каток", "kind": "Крытый"}
             for distance, seconds in [(500, 40.3), (1000, 80.4), (1500, 125.1), (3000, 265.8)]
             for offset in (3, 8, 15, 23, 31, 55)
         ]
@@ -394,8 +553,12 @@ class App:
         dist.bind("<<ComboboxSelected>>", distance_changed)
 
     def race_forecast(self, today):
-        return forecast(self.data["skater"]["races"], int(self.distance.get()), training_days(self.data),
-                        today, int(self.horizon.get()))
+        races = analysis_view.recent_starts(self.data["skater"]["races"], int(self.distance.get()), today)
+        target = self.data.get("start_conditions", {}).get("rink") or (races[0].get("location", "") if races else "")
+        kind = target_kind(self.data, target)
+        classified = [{**race, "kind": race_kind(self.data, race)} for race in races]
+        return forecast(classified, int(self.distance.get()), training_days(self.data),
+                        today, int(self.horizon.get()), target_kind=kind)
 
     def save_start_conditions(self):
         try:
@@ -406,13 +569,20 @@ class App:
     def analysis(self):
         self.header(self.body, analysis=True)
         today = date.today()
-        analysis_view.render(self, today, self.race_forecast(today),
-                             bg=BG, card=CARD, muted=MUTED, accent=ACCENT, font=font)
+        analysis_view.render(self, today, self.race_forecast(today))
 
     def dashboard(self):
         self.header(self.page)
         today = date.today()
         daily = training_days(self.data)
+        controls = tk.Frame(self.page, bg=BG)
+        controls.pack(fill="x", pady=(0, 10))
+        self.label(controls, "Каток прогноза", 10, bold=True).pack(side="left", padx=(0, 10))
+        picker = analysis_view.rink_picker(self, controls, today)
+        picker.pack(side="left", fill="x", expand=True)
+        self.label(controls, "Свой город — введите и нажмите Enter", 9, tone=MUTED).pack(side="left", padx=12)
+        ttk.Button(controls, text="Анализ и PDF  →", style="Accent.TButton",
+                   command=lambda: self.show("Анализ")).pack(side="right")
         result = analysis_view.with_environment(self, today, self.race_forecast(today))
 
         if not result:
@@ -437,13 +607,13 @@ class App:
         banner(self.page, items)
         row = tk.Frame(self.page, bg=BG)
         row.pack(fill="x", pady=(0, 12))
-        ttk.Button(row, text="Условия и причины  →", command=lambda: self.show("Анализ")).pack(side="right")
         if rink:
             factors, _, _ = analysis_view.environment(self, today, result.baseline, last.day)
             known = [value for value in factors.values() if value is not None]
             weather = (f"   ·   Поправка условий {analysis_view.format_delta(sum(known))}" if known
                        else "   ·   Нет поправки условий")
-            self.label(row, rink + weather, 10, tone=MUTED, wraplength=635, justify="left").pack(side="left")
+            self.label(row, weather.strip(" ·"), 10, tone=ACCENT, bold=True).pack(side="right")
+        self.label(row, result.rink_note, 10, tone=MUTED, wraplength=590, justify="left").pack(side="left")
         footer = tk.Frame(self.page, bg=BG)
         footer.pack(side="bottom", fill="x", pady=(6, 0))
         if len(result.alternatives) > 1:
@@ -479,17 +649,15 @@ class App:
         self.chart.bind("<Leave>", leave)
 
         self.label(plan, "План к старту", 15, bold=True, bg=CARD).pack(fill="x", pady=(0, 9))
-        colors = {"Отдых": "#8fa3b8", "Лёгкая": "#0ea78b", "Умеренная": "#e8a234",
-                  "Интенсивная": "#d26a49", "Старт": BLUE}
         for point in result.points:
-            tint = "#e9f2ff" if point is last else CARD
+            color, tint = INTENSITIES[point.intensity.name]
             row = tk.Frame(plan, bg=tint, padx=5, pady=4)
-            row.pack(fill="x")
+            row.pack(fill="x", pady=1)
             self.label(row, point.day.strftime("%d.%m"), 9, tone=MUTED, bg=tint, width=6, pady=0).pack(side="left")
             dot = tk.Canvas(row, bg=tint, width=16, height=14, highlightthickness=0)
-            dot.create_oval(2, 3, 10, 11, fill=colors[point.intensity.name], outline="")
+            dot.create_oval(2, 3, 10, 11, fill=color, outline="")
             dot.pack(side="left")
-            self.label(row, point.intensity.name, 9, bg=tint, width=14, pady=0,
+            self.label(row, point.intensity.name, 9, bg=tint, tone=color, width=14, pady=0,
                        bold=point is first or point is last).pack(side="left")
             self.label(row, clock_time(point.time, 2), 9, bg=tint, tone=BLUE if point is last else INK,
                        bold=True, pady=0).pack(side="right")
@@ -503,7 +671,7 @@ class App:
             ("minutes", "Тренировки", " мин", 0, 1), ("weight", "Вес", " кг", 1, 30),
             ("battery", "Body Battery", "", 0, 2), ("stress", "Стресс", "", 0, 2), ("vo2", "VO₂ max", "", 1, 30),
         )
-        bar = self.card(self.page)
+        bar = tk.Frame(self.page, bg=BG)
         bar.pack(side="bottom", fill="x", pady=(12, 0))
         for column, (key, title, unit, decimals, period) in enumerate(descriptions):
             reading = None
@@ -512,22 +680,23 @@ class App:
                 reading = daily.get(day.isoformat(), {}).get(key)
                 if reading is not None:
                     break
-            block = tk.Frame(bar, bg=CARD)
-            block.grid(column=column, row=0, sticky="nw")
+            color, tint = METRICS[key]
+            block = tk.Frame(bar, bg=tint, padx=6, pady=7)
+            block.grid(column=column, row=0, sticky="nsew", padx=(0, 4 if column < len(descriptions)-1 else 0))
             bar.grid_columnconfigure(column, weight=1)
-            self.label(block, title, 9, tone=MUTED, bg=CARD).pack(fill="x")
+            self.label(block, title, 9, tone=color, bg=tint, bold=True).pack(fill="x")
             metric = f"{reading:.{decimals}f}".replace(".", ",") + unit if reading is not None else "—"
-            self.label(block, metric, 10, bg=CARD, bold=True).pack(fill="x")
+            self.label(block, metric, 10, bg=tint, bold=True).pack(fill="x")
             if reading is not None and day != today:
-                self.label(block, f"{day:%d.%m}", 9, bg=CARD, tone=MUTED).pack(fill="x")
+                self.label(block, f"{day:%d.%m}", 9, bg=tint, tone=MUTED).pack(fill="x")
             else:
                 series = [daily.get((today - timedelta(days=i)).isoformat(), {}).get(key)
                           for i in reversed(range(10))]
-                self.sparkline(block, series, BLUE if column in (0, 3, 5) else ACCENT)
+                self.sparkline(block, series, color)
 
     @staticmethod
     def sparkline(parent, series, color):
-        plot = tk.Canvas(parent, width=76, height=24, highlightthickness=0, bg=CARD)
+        plot = tk.Canvas(parent, width=76, height=24, highlightthickness=0, bg=parent.cget("bg"))
         plot.pack(anchor="w", pady=(3, 0))
         values = [v for v in series if v is not None]
         if len(values) < 2:
@@ -577,7 +746,11 @@ class App:
             canvas.create_rectangle(xs[0] - 13, y(hi), xs[0] + 13, y(lo), fill="#e1edff", outline="")
         for index, (x, point) in enumerate(zip(xs, points)):
             v = y(point.time)
-            canvas.create_oval(x - 5, v - 5, x + 5, v + 5, fill=CARD, outline=BLUE, width=3)
+            if index == len(points) - 1:
+                canvas.create_oval(x - 10, v - 10, x + 10, v + 10, fill="#b9d1ff", outline="")
+                canvas.create_oval(x - 6, v - 6, x + 6, v + 6, fill=BLUE, outline=CARD, width=2)
+            else:
+                canvas.create_oval(x - 5, v - 5, x + 5, v + 5, fill=CARD, outline=BLUE, width=3)
             if index in (0, len(points)-1) and height >= 130:
                 canvas.create_text(x, v-22, text=clock_time(point.time, 2), fill=INK, font=font(9, "bold"),
                                    anchor="w" if index == 0 else "e")
@@ -601,10 +774,10 @@ class App:
         races.sort(key=lambda row: row["date"], reverse=True)
         best = min(race["seconds"] for race in races)
         self.label(box, "Лучшее время  " + clock_time(best, 2), 14, bold=True, bg=CARD).pack(fill="x", pady=(0, 8))
-        table = ttk.Treeview(box, show="headings", columns=("date", "time", "track"))
+        table = ttk.Treeview(box, show="headings", columns=("date", "time", "track", "kind"))
         scroll = ttk.Scrollbar(box, orient="vertical", command=table.yview)
         table.configure(yscrollcommand=scroll.set)
-        for key, title, width in (("date", "Дата", 140), ("time", "Результат", 140), ("track", "Каток", 420)):
+        for key, title, width in (("date", "Дата", 140), ("time", "Результат", 140), ("track", "Каток", 320), ("kind", "Тип катка", 170)):
             table.heading(key, text=title, anchor="w")
             table.column(key, width=width, stretch=key == "track")
         table.tag_configure("stripe", background="#f3f7fc")
@@ -612,7 +785,8 @@ class App:
         for index, race in enumerate(races):
             day = date.fromisoformat(race["date"])
             table.insert("", "end", tags=("best" if race["seconds"] == best else "stripe" if index % 2 else "",),
-                         values=(day.strftime("%d.%m.%Y"), clock_time(race["seconds"], 2), race["location"]))
+                         values=(day.strftime("%d.%m.%Y"), clock_time(race["seconds"], 2), race["location"],
+                                 race_kind(self.data, race) or "Неизвестен"))
         table.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
 
@@ -648,6 +822,15 @@ def main():
             root.update()
             app.show("Анализ")
             root.update()
+            from tempfile import TemporaryDirectory
+            from pathlib import Path
+            from .pdf_report import save_pdf
+            with TemporaryDirectory() as folder:
+                target = Path(folder) / "report.pdf"
+                today = date.today()
+                save_pdf(analysis_view.build_report(app, today, app.race_forecast(today)), target)
+                if not target.read_bytes().startswith(b"%PDF-"):
+                    raise RuntimeError("The PDF export failed.")
             app.show("Источники")
             root.update()
             if errors:

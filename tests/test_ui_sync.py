@@ -1,0 +1,142 @@
+"""Desktop refresh paths, including the case where the key is read on demand."""
+from datetime import date
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+from sssports import ui
+from sssports.sources import SourceError
+
+
+class DesktopSyncTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(str(exc))
+        def close():
+            for callback in root.tk.call("after", "info"):
+                root.tk.call("after", "cancel", callback)
+            root.destroy()
+
+        self.addCleanup(close)
+        self.callbacks = []
+        root.report_callback_exception = lambda kind, error, tb: self.callbacks.append(error)
+        self.app = ui.App(root, profile={})
+        self.app.run = lambda status, work, done: done(work())
+        for target in ("storage.save", "analysis_view.update_catalog", "analysis_view.update_weather"):
+            self.enterContext(patch("sssports.ui." + target))
+
+    def test_refresh_from_every_panel(self):
+        app = self.app
+        app.demo()
+        del app.data["demo"]
+        app.data["garmin_linked"] = True
+        report = {"Тренировки": {"days": 7, "pages": 2}}
+        result = {"garmin_report": report, "garmin_date": date.today().isoformat()}
+        with patch.object(ui.storage, "read_key", return_value="stored") as vault, \
+                patch.object(ui, "sync_local_garmin", return_value=(result, [])) as sync:
+            for index, panel in enumerate(app.nav_buttons, 1):
+                app.show(panel)
+                app.root.update()
+                self.assertTrue(app.garmin_button.winfo_ismapped())
+                app.garmin_button.invoke()
+                app.root.update()
+                self.assertEqual(sync.call_count, index)
+                self.assertEqual(app.open_panel, panel)
+                self.assertIn("Все разделы обновлены", app.status.get())
+                self.assertFalse(sync.call_args.kwargs["full"])
+                self.assertEqual(sync.call_args.args[0], "stored")
+            vault.assert_called_once()
+            app.refresh(refresh_races=False, full=True)
+            self.assertTrue(sync.call_args.kwargs["full"])
+            sync.side_effect = SourceError("HTTP 500", 500)
+            app.garmin_button.invoke()
+            self.assertIn("HTTP 500", app.garmin_error)
+            self.assertEqual(app.data["garmin_report"], report)
+        self.assertFalse(self.callbacks)
+
+    def test_first_key_survives_outage_but_failed_replacement_is_not_saved(self):
+        app = self.app
+        with patch.object(ui.storage, "read_key", return_value=None), \
+                patch.object(ui.storage, "write_key", return_value=True) as vault, \
+                patch.object(ui, "sync_local_garmin", side_effect=SourceError("HTTP 500", 500)):
+            app.connect("first")
+            self.assertTrue(app.key_saved)
+            self.assertIn("HTTP 500", app.status.get())
+            with self.assertRaises(SourceError):
+                app.connect("another")
+            vault.assert_called_once_with("first")
+            self.assertEqual(app.key, "first")
+
+    def test_select_rink_from_dashboard_and_analysis(self):
+        app = self.app
+        app.demo()
+        del app.data["demo"]
+        app.data["garmin_linked"] = True
+        app.data["start_conditions"] = {"rinks": {"Коломна": {"kind": "Крытый", "ice": 0.3}}}
+        app.show("Прогноз")
+
+        def descendants(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from descendants(child)
+
+        def picker():
+            return next(child for child in descendants(app.body)
+                        if isinstance(child, ui.ttk.Combobox) and "Коломна" in child.cget("values"))
+
+        picker().set("Коломна")
+        picker().event_generate("<<ComboboxSelected>>")
+        app.root.update()
+        self.assertEqual(app.data["start_conditions"]["rink"], "Коломна")
+        self.assertEqual(app.data["start_conditions"]["rinks"]["Коломна"]["ice"], 0.3)
+        app.show("Анализ")
+        app.root.update()
+        self.assertEqual(picker().get(), "Коломна")
+        for section in ui.analysis_view.SECTIONS:
+            next(button for button in descendants(app.body)
+                 if isinstance(button, ui.ttk.Button) and button.cget("text") == section).invoke()
+            app.root.update()
+            self.assertEqual(app.analysis_section, section)
+        ui.analysis_view.select_rink(app, "Киров")
+        app.show("Прогноз")
+        app.root.update()
+        self.assertEqual(picker().get(), "Киров")
+        self.assertFalse(self.callbacks)
+
+    def test_remember_toggle_and_session_only(self):
+        app = self.app
+        app.remember_key.set(False)
+        with patch.object(ui.storage, "write_key", return_value=True) as write, \
+                patch.object(ui.storage, "delete_key", return_value=True) as delete, \
+                patch.object(ui, "sync_local_garmin", return_value=({}, [])) as sync:
+            app.connect("session-only")
+            self.assertFalse(sync.call_args.kwargs["remember"])
+            write.assert_not_called()
+            self.assertFalse(app.data["remember_key"])
+            self.assertNotIn("session-only", str(app.data))
+            app.remember_key.set(True)
+            app.toggle_key()
+            write.assert_called_once_with("session-only")
+            self.assertTrue(app.key_saved)
+            app.remember_key.set(False)
+            app.toggle_key()
+            delete.assert_called_once()
+            self.assertFalse(app.key_saved)
+            self.assertEqual(app.key, "session-only")
+
+    def test_copy_only_clears_unchanged_clipboard(self):
+        app = self.app
+        app.key = "fake-private-key"
+        for contents in ("unrelated", app.key):
+            with patch.object(app.root, "clipboard_append") as copy, \
+                    patch.object(app.root, "clipboard_clear") as clear, \
+                    patch.object(app.root, "clipboard_get", return_value=contents), \
+                    patch.object(app.root, "after") as schedule:
+                app.copy_key()
+                copy.assert_called_once_with(app.key)
+                self.assertNotIn(app.key, app.status.get())
+                self.assertEqual(schedule.call_args.args[0], 30000)
+                schedule.call_args.args[1]()
+                self.assertEqual(clear.call_count, 2 if contents == app.key else 1)

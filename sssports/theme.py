@@ -3,15 +3,33 @@ import sys
 import tkinter as tk
 from tkinter import ttk
 
-BG = "#edf2f8"
+BG = "#eff4fc"
 CARD = "#ffffff"
 INK = "#102441"
 MUTED = "#50657e"
-ACCENT = "#006c68"
-NAVY = "#0b1c36"
+ACCENT = "#00756f"
+NAVY = "#101f43"
 LINE = "#dce6f1"
 MINT = "#57efd1"
-BLUE = "#2667d9"
+BLUE = "#235edb"
+SKY = "#92d9ff"
+LILAC = "#cbbdff"
+GOLD = "#ffda85"
+CORAL = "#ffac91"
+# Foreground and soft background pairs keep the load levels legible without the dots.
+INTENSITIES = {
+    "Отдых": ("#536786", "#f0f4fb"),
+    "Лёгкая": ("#007168", "#e0f8ef"),
+    "Умеренная": ("#915208", "#fff3d8"),
+    "Интенсивная": ("#aa3b29", "#ffebe4"),
+    "Старт": (BLUE, "#e1ecff"),
+}
+METRICS = {
+    "sleep": ("#6550be", "#f0ecff"), "hrv": ("#1760bb", "#e9f2ff"),
+    "rhr": ("#b7375c", "#ffedf2"), "minutes": ("#007064", "#def8ef"),
+    "weight": ("#435c85", "#edf3fb"), "battery": ("#08715c", "#def8ef"),
+    "stress": ("#9f5613", "#fff1df"), "vo2": ("#146c91", "#e0f6ff"),
+}
 FONT = {"win32": "Segoe UI", "darwin": "Helvetica Neue"}.get(sys.platform, "Noto Sans")
 
 
@@ -30,17 +48,22 @@ def configure(root):
     style.map("Accent.TButton", background=[("active", "#005550")])
     style.configure("Nav.TButton", background=NAVY, foreground="#bdcde0", padding=(15, 11), font=font(10))
     style.map("Nav.TButton", background=[("active", "#193353")])
-    style.configure("Selected.TButton", background="#183657", foreground=MINT,
+    style.configure("Selected.TButton", background="#2355b0", foreground=CARD,
                     padding=(15, 11), font=font(10, "bold"))
-    style.map("Selected.TButton", background=[("active", "#224264")])
+    style.map("Selected.TButton", background=[("active", "#3167c8")])
     for control in ("TEntry", "TCombobox"):
         style.configure(control, padding=6, fieldbackground=CARD, bordercolor="#bfcede",
                         lightcolor=CARD, darkcolor=CARD, background=CARD, arrowcolor=INK)
         style.map(control, fieldbackground=[("readonly", CARD)], bordercolor=[("focus", ACCENT)])
+    style.configure("Section.TButton", background=CARD, foreground=MUTED, padding=(10, 9), font=font(10, "bold"))
+    style.configure("ActiveTab.TButton", background=ACCENT, foreground=CARD, padding=(10, 9), font=font(10, "bold"))
+    style.map("ActiveTab.TButton", background=[("active", "#005550")])
+    style.configure("TCheckbutton", background=CARD, font=font(10))
+    style.map("TCheckbutton", background=[("active", CARD)])
     style.configure("Status.TLabel", background=BG, foreground=MUTED, font=font(9))
     style.configure("Treeview", background=CARD, fieldbackground=CARD, rowheight=37, borderwidth=0)
     style.map("Treeview", background=[("selected", "#c9f4ed")], foreground=[("selected", "#004e48")])
-    style.configure("Treeview.Heading", font=font(9, "bold"), background="#e0eaf6",
+    style.configure("Treeview.Heading", font=font(9, "bold"), background="#dce8fd",
                     padding=(5, 9), relief="flat")
     style.configure("Vertical.TScrollbar", background="#c6d6e6", troughcolor=BG, borderwidth=0,
                     arrowcolor=MUTED, arrowsize=13)
@@ -106,7 +129,11 @@ def banner(parent, items, *, height=152):
         w, h = event.width, event.height
         canvas.delete("all")
         art = min(w * .24, h * 1.9)
-        for offset, color in ((45, "#153963"), (15, "#194677"), (-20, "#205289")):
+        # Interpolate across the banner, behind the labels and skating illustration.
+        for i in range(96):
+            rgb = tuple(round(a + (b-a)*i/95) for a, b in zip((16, 36, 76), (33, 72, 152)))
+            canvas.create_rectangle(i*w/96, 0, (i+1)*w/96+1, h, fill="#%02x%02x%02x" % rgb, outline="")
+        for offset, color in ((45, "#1c478e"), (15, "#285dc1"), (-20, "#346fd9")):
             x = w-art-offset
             canvas.create_polygon(x-45, h, x+45, 0, w, 0, w, h, fill=color)
         skating_art(canvas, w-12, h-9, min((h-14)/134, art/230))
@@ -118,7 +145,7 @@ def banner(parent, items, *, height=152):
             canvas.create_text(x, 25, text=caption, font=font(10, "bold"), fill="#c6dbf3", anchor="w")
             size = 27 if i < 2 else 21
             label = canvas.create_text(x, h/2-3, text=value, font=font(size, "bold"),
-                                       fill=MINT if i == 0 else CARD, anchor="w")
+                                       fill=(MINT, CARD, GOLD)[i], anchor="w")
             while canvas.bbox(label)[2] - x > step-35 and size > 14:
                 size -= 1
                 canvas.itemconfigure(label, font=font(size, "bold"))

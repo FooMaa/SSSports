@@ -1,15 +1,17 @@
 """Clients for Garmin Connect Personal API and SpeedSkatingResults."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 import json
 from math import isfinite
 import re
 from threading import Event
+from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from . import storage
 from .training import measure, sport_name
 
 GARMIN = "https://personal.connectapi.garmin.com"
@@ -76,15 +78,31 @@ def iso(value):
         return None
 
 
+def garmin_request(path, query=None, **options):
+    # A short retry for transient server errors. Respect throttling and auth failures.
+    for attempt in range(2):
+        try:
+            return request(GARMIN, path, query, **options)
+        except SourceError as exc:
+            if attempt or exc.status not in (500, 502, 503, 504):
+                raise
+            sleep(1)
+
+
 def garmin_key_token(key):
     if not key or any(not 33 <= ord(char) <= 126 for char in key):
         raise SourceError("Вставьте персональный ключ Garmin без пробелов.")
     try:
-        payload = request(GARMIN, "/personalapitoken-service/personal-api/personal-api-key/token",
+        payload = garmin_request("/personalapitoken-service/personal-api/personal-api-key/token",
                           auth="ApiKey " + key, method="POST", response_type="text")
     except SourceError as exc:
         if exc.status in (400, 401, 403):
             raise SourceError("Garmin отклонил ключ. Проверьте его или создайте новый.") from None
+        if exc.status == 429:
+            raise SourceError("Garmin ограничил частоту запросов. Повторите позже.", 429) from None
+        if exc.status and exc.status >= 500:
+            raise SourceError(f"Garmin временно не выдал токен (HTTP {exc.status}). Сохранённый ключ не изменён.",
+                              exc.status) from None
         raise
     token = payload.strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token):
@@ -134,102 +152,174 @@ def garmin_activities(get, path, dates):
     result = []
     page_size = 99
     offset = 0
-    seen_pages = set()
+    seen = set()
     while True:
         page = get(path, {**dates, "limit": page_size, "start": offset})
-        if not isinstance(page, list):
+        if not isinstance(page, list) or len(items(page)) != len(page):
             raise SourceError("Garmin: неожиданный формат списка тренировок.")
-        result.extend(page)
+        new = []
+        for row in page:
+            activity_id = row.get("activityId")
+            if isinstance(activity_id, bool) or not isinstance(activity_id, (int, str)) or not activity_id:
+                raise SourceError("Garmin: отсутствует номер тренировки.")
+            if str(activity_id) not in seen:
+                new.append(row)
+                seen.add(str(activity_id))
+        if page and not new:
+            raise SourceError("Garmin: повторилась страница со списком тренировок.")
+        result.extend(new)
         if len(page) < page_size:
             return result
-        ids = tuple(row.get("activityId") for row in items(page))
-        if ids in seen_pages:
-            raise SourceError("Garmin: повторилась страница со списком тренировок.")
-        seen_pages.add(ids)
         offset += len(page)
 
 
-def sync_garmin(key, today, *, previous=None):
+ZONES = "Пульсовые зоны"
+
+
+def garmin_overview(data, today):
+    first = (today - timedelta(days=GARMIN_HISTORY_DAYS - 1)).isoformat()
+    end = today.isoformat()
+    dates = {d: row for d, row in data.get("daily", {}).items() if first <= d <= end}
+    for name, (_, _, keys) in GARMIN_SOURCES.items():
+        coverage = data.get("garmin_coverage", {}).get(name, [])
+        covered = sum(first <= d <= end for d in set(coverage))
+        if name == "Тренировки":
+            count = sum(len(row.get("activities", [])) for row in dates.values())
+            last = max((d for d, row in dates.items() if row.get("activities")), default=None)
+        else:
+            measured = [d for d, row in dates.items() if any(k in row for k in keys)]
+            count, last = len(measured), max(measured, default=None)
+        yield name, covered, count, last
+
+
+def sync_local_garmin(key, today, *, previous=None, full=False, remember=True):
+    """Reuse the local session only for the key it was issued for."""
+    if not remember:
+        return sync_garmin(key, today, previous=previous, full=full)
+    token = storage.read_session(key)
+    if token:
+        try:
+            return sync_garmin(key, today, previous=previous, full=full, token=token)
+        except SourceError as exc:
+            if exc.status != 401:
+                raise
+            storage.delete_secret(storage.TOKEN_ACCOUNT)
     token = garmin_key_token(key)
+    result = sync_garmin(key, today, previous=previous, full=full, token=token)
+    storage.write_session(key, token)
+    return result
+
+
+def sync_garmin(key, today, *, previous=None, full=False, token=None):
+    token = token or garmin_key_token(key)
     previous = previous or {}
     daily = {day: dict(row) for day, row in previous.get("daily", {}).items()}
     coverage = {name: set(days) for name, days in previous.get("garmin_coverage", {}).items()}
-    # Backfill activity details even when the previous app saved daily totals.
     coverage["Тренировки"] = {day for day in coverage.get("Тренировки", ())
                               if "activities" in daily.get(day, {})}
     stop = Event()
+    unauthorized = Event()
+    errors = {}
+    report = {name: {"requests": 0, "days": 0, "pages": 0} for name in (*GARMIN_SOURCES, ZONES)}
 
-    def get(path, query=None):
+    def get(name, path, query=None):
         if stop.is_set():
-            raise SourceError("Garmin приостановил синхронизацию.")
+            raise SourceError("Загрузка приостановлена")
+        report[name]["requests"] += 1
         try:
-            return request(GARMIN, path, query, auth="Bearer " + token)
+            response = garmin_request(path, query, auth="Bearer " + token)
+            if name == "Тренировки" and response:
+                report[name]["pages"] += 1
+            return response
         except SourceError as exc:
+            if exc.status == 401:
+                unauthorized.set()
             if exc.status in (401, 429):
                 stop.set()
             raise
 
-    errors = set()
     try:
-        zones = get("/biometric-service/heartRateZones/v2", {"generateDefaults": "false"})
-    except SourceError:
-        zones = None
-        errors.add("Пульсовые зоны")
+        zones = get(ZONES, "/biometric-service/heartRateZones/v2", {"generateDefaults": "false"})
+        if not isinstance(zones, list) or len(items(zones)) != len(zones):
+            raise SourceError("Неизвестный формат зон")
+        report[ZONES]["count"] = len(zones)
+    except SourceError as exc:
+        zones = previous.get("garmin_zones", [])
+        errors[ZONES] = str(exc)
 
-    def collect(name, limit, path, fetched):
-        normalized = {}
-        completed = set()
-        failed = False
-        for start, end in garmin_windows(today, fetched, limit):
-            dates = {"startDate": start.isoformat(), "endDate": end.isoformat()}
-            try:
-                if name == "Тренировки":
-                    rows = garmin_activities(get, path, dates)
-                elif "{start}" in path:
-                    rows = get(path.format(start=start, end=end))
-                else:
-                    rows = get(path, dates)
-                expected = dict if name in ("ВСР", "Пульс и самочувствие") else list
-                if rows is not None and not isinstance(rows, expected):
-                    raise SourceError("Garmin: неожиданный формат данных.")
-            except SourceError as exc:
-                failed = True
-                if stop.is_set() or exc.status in (403, 404):
-                    break
-                continue
-            days = calendar_days(start, end)
-            completed.update(days)
-            records = normalize_garmin({name: rows, "Пульсовые зоны": zones}, start, end)
-            normalized.update({day: records[day] for day in days if day in records})
-        return normalized, completed, failed
+    def collect(name, start, end):
+        _, path, _ = GARMIN_SOURCES[name]
+        dates = {"startDate": start.isoformat(), "endDate": end.isoformat()}
+        if name == "Тренировки":
+            rows = garmin_activities(lambda p, q: get(name, p, q), path, dates)
+        elif "{start}" in path:
+            rows = get(name, path.format(start=start, end=end))
+        else:
+            rows = get(name, path, dates)
+        wrapper = {"ВСР": "hrvSummaries", "Пульс и самочувствие": "data"}.get(name)
+        records = obj(rows).get(wrapper) if wrapper else rows
+        if not isinstance(records, list) or len(items(records)) != len(records):
+            raise SourceError("Неожиданный формат ответа")
+        normalized = normalize_garmin({name: rows, ZONES: zones}, start, end)
+        if name == "Тренировки":
+            count = sum(len(day.get("activities", [])) for day in normalized.values())
+            if count != len(records):
+                raise SourceError("Часть тренировок без даты или длительности. Сохранена прежняя история.")
+        return normalized
 
+    # Round-robin keeps old backfills from blocking today's readings for other sources.
+    queues = {name: list(garmin_windows(today, () if full else coverage.get(name, ()), limit))
+              for name, (limit, _, _) in GARMIN_SOURCES.items()}
     succeeded = False
     with ThreadPoolExecutor(max_workers=3) as executor:
-        tasks = {executor.submit(collect, name, limit, path, coverage.get(name, ())): (name, fields)
-                 for name, (limit, path, fields) in GARMIN_SOURCES.items()}
-        for task in as_completed(tasks):
-            name, fields = tasks[task]
-            updates, completed, failed = task.result()
-            if failed:
-                errors.add(name)
-            if not completed:
-                continue
-            succeeded = True
-            coverage.setdefault(name, set()).update(completed)
-            for day in completed:
-                row = daily.get(day, {})
-                for field in fields:
-                    row.pop(field, None)
-                row.update(updates.get(day, {}))
-                if row:
-                    daily[day] = row
-                else:
-                    daily.pop(day, None)
+        while any(queues.values()) and not stop.is_set():
+            tasks = {}
+            for name, windows in queues.items():
+                if windows:
+                    start, end = windows.pop(0)
+                    tasks[executor.submit(collect, name, start, end)] = name, start, end
+            for task in as_completed(tasks):
+                name, start, end = tasks[task]
+                days = calendar_days(start, end)
+                fetched = coverage.setdefault(name, set())
+                try:
+                    updates = task.result()
+                except SourceError as exc:
+                    errors[name] = str(exc)
+                    fetched.difference_update(days)
+                    if exc.status in (403, 404):
+                        for left, right in queues[name]:
+                            fetched.difference_update(calendar_days(left, right))
+                        queues[name].clear()
+                    continue
+                succeeded = True
+                report[name]["days"] += len(days)
+                fetched.update(days)
+                for day in days:
+                    row = daily.get(day, {})
+                    for field in GARMIN_SOURCES[name][2]:
+                        row.pop(field, None)
+                    row.update(updates.get(day, {}))
+                    if row:
+                        daily[day] = row
+                    else:
+                        daily.pop(day, None)
 
+    for name, windows in queues.items():
+        if windows:
+            errors.setdefault(name, "Загрузка прервана")
+            for start, end in windows:
+                coverage.setdefault(name, set()).difference_update(calendar_days(start, end))
+    if unauthorized.is_set():
+        raise SourceError("Garmin отклонил токен доступа. Проверьте срок действия ключа.", 401)
     if not succeeded:
-        raise SourceError("Garmin: история недоступна. Проверьте подключение и повторите синхронизацию позже.")
+        reason = next((msg for msg in errors.values() if "HTTP" in msg), "История недоступна.")
+        raise SourceError(f"{reason} Данные Garmin сохранены без изменений.")
+    for name, error in errors.items():
+        report[name]["error"] = error
     return {"daily": daily, "garmin_date": today.isoformat(), "activity_import": True,
-            "garmin_limited": stop.is_set(),
+            "garmin_limited": stop.is_set(), "garmin_report": report, "garmin_zones": zones,
+            "garmin_updated": datetime.now().isoformat(timespec="minutes"),
             "garmin_coverage": {name: sorted(days) for name, days in coverage.items()}}, sorted(errors)
 
 

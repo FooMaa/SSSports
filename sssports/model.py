@@ -45,6 +45,7 @@ class BaselineDay:
     used_time: float
     weight: float
     starts: int
+    venues: str = ""
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,9 @@ class Forecast:
     reasons: list[str]
     alternatives: list[tuple[Intensity, float]]
     baseline_days: list[BaselineDay]
+    target_kind: str | None
+    excluded: list[dict]
+    rink_note: str
 
 
 def dated_rows(daily, today, first, last):
@@ -145,15 +149,36 @@ def fatigue_coefficient(distance):
     return 0.008 + 0.003 * clamp(distance / 5000, 0.18, 1.0)
 
 
-def forecast(races, distance, daily, today, target_days):
-    marks = [row for row in races if row["distance"] == distance]
-    marks.sort(key=lambda row: row["date"], reverse=True)
+def forecast(races, distance, daily, today, target_days, *, target_kind=None):
+    cutoff = (today - timedelta(days=120)).isoformat()
+    recent_marks = sorted((row for row in races if row["distance"] == distance
+                           and cutoff <= row["date"] <= today.isoformat()),
+                          key=lambda row: row["date"], reverse=True)
+    # Select comparable starts before aggregating, trimming outliers or limiting dates.
+    matches = [row for row in recent_marks if target_kind and row.get("kind") == target_kind]
+    unknown = [row for row in recent_marks if not row.get("kind")]
+    excluded = []
+    fallback = False
+    if not target_kind:
+        marks = recent_marks
+        rink_note = "Тип будущего катка неизвестен. В базе все типы. Выберите тип в разделе «Анализ»."
+    elif matches:
+        marks = matches
+        rink_note = f"{target_kind} каток. В базе только старты на катках того же типа."
+    else:
+        fallback = True
+        marks = unknown or recent_marks
+        source = "с неизвестным типом катка" if unknown else "на другом типе катка"
+        rink_note = f"{target_kind} каток. Нет сопоставимых стартов за 120 дней. Предварительная оценка по забегам {source}."
+    if marks is not recent_marks:
+        excluded = [row for row in recent_marks if row not in marks]
+        if excluded:
+            rink_note += f" Исключено забегов — {len(excluded)}."
     distinct = {}
     for row in marks:
-        if row["date"] <= today.isoformat():
-            distinct.setdefault(row["date"], []).append(row["seconds"])
-    recent = [(date.fromisoformat(day), median(times)) for day, times in distinct.items()
-              if (today - date.fromisoformat(day)).days <= 120][:12]
+        distinct.setdefault(row["date"], []).append(row)
+    recent = [(date.fromisoformat(day), median(r["seconds"] for r in rows))
+              for day, rows in list(distinct.items())[:12]]
     if not recent:
         return None
 
@@ -163,8 +188,12 @@ def forecast(races, distance, daily, today, target_days):
     trimmed = [clamp(time, middle * 0.94, middle * 1.06) for time in times]
     total_weight = sum(weights)
     baseline = sum(time * weight for time, weight in zip(trimmed, weights)) / total_weight
-    baseline_days = [BaselineDay(day, time, used, weight / total_weight, len(distinct[day.isoformat()]))
-                     for (day, time), used, weight in zip(recent, trimmed, weights)]
+    baseline_days = []
+    for (day, time), used, weight in zip(recent, trimmed, weights):
+        rows = distinct[day.isoformat()]
+        labels = dict.fromkeys(f'{row.get("location") or "—"} · {row.get("kind") or "тип неизвестен"}'
+                               for row in rows)
+        baseline_days.append(BaselineDay(day, time, used, weight / total_weight, len(rows), ", ".join(labels)))
     spread = 1.48 * median(abs(time - middle) for time in times)
     stale_days = (today - recent[0][0]).days
     debt, signals, reasons = recovery(daily, today)
@@ -225,6 +254,8 @@ def forecast(races, distance, daily, today, target_days):
             intensity = candidate[0]
             alternatives[intensity] = min(alternatives.get(intensity, float("inf")), times_for_plan[-1])
     minimum_margin = 0.015 if len(times) >= 3 else 0.035
+    if fallback:
+        minimum_margin = max(minimum_margin, 0.05)
     race_margin = max(spread, baseline * minimum_margin)
     missing_margin = 0.0 if strong_data else 0.009
     points = []
@@ -237,7 +268,7 @@ def forecast(races, distance, daily, today, target_days):
                             recovery_effect, fatigue_seconds, tired, plan_seconds, limit))
         tired, stimulus = advance(tired, stimulus, intensity)
     return Forecast(points, baseline, len(times), len(signals), reasons,
-                    sorted(alternatives.items(), key=lambda entry: entry[1]), baseline_days)
+                    sorted(alternatives.items(), key=lambda entry: entry[1]), baseline_days, target_kind, excluded, rink_note)
 
 
 def clock_time(seconds, digits=1):
