@@ -1,0 +1,1 @@
+"""SSSports desktop application."""
