@@ -1,13 +1,13 @@
 #!/bin/sh
-# Build a native disk image, then test the copy installed from the image.
+# Build one Universal 2 disk image, then test the copy installed from the image.
 set -eu
 cd "$(dirname "$0")/.."
 arch=$(uname -m)
 case "$(uname -s)-$arch" in
     Darwin-arm64|Darwin-x86_64) ;;
-    *) echo "Build on macOS with a native Python installation." >&2; exit 1 ;;
+    *) echo "Build on macOS with a Universal 2 Python installation." >&2; exit 1 ;;
 esac
-image="$PWD/dist/installers/SSSports-macos-$arch.dmg"
+image="$PWD/dist/installers/SSSports-macos-universal2.dmg"
 mkdir -p dist/installers
 work=$(mktemp -d)
 cleanup() {
@@ -19,7 +19,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$work/content" "$work/mount" "$work/Applications"
 python -m PyInstaller --clean --noconfirm --onedir --windowed --icon packaging/SSSports.icns --name SSSports \
-    --osx-bundle-identifier com.github.foomaa.sssports --target-arch "$arch" \
+    --osx-bundle-identifier com.github.foomaa.sssports --target-arch universal2 \
     --collect-submodules keyring.backends main.py
 ditto dist/SSSports.app "$work/content/SSSports.app"
 ln -s /Applications "$work/content/Applications"
@@ -28,4 +28,14 @@ hdiutil verify "$image"
 hdiutil attach -nobrowse -readonly -mountpoint "$work/mount" "$image"
 ditto "$work/mount/SSSports.app" "$work/Applications/SSSports.app"
 hdiutil detach "$work/mount"
-"$work/Applications/SSSports.app/Contents/MacOS/SSSports" --smoke-test
+app="$work/Applications/SSSports.app"
+# Check the installed executable as well as Python, Tcl/Tk, extensions and libraries.
+lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/SSSports"
+find "$app/Contents/Frameworks" -type f -exec sh -ec '
+    for binary do
+        case "$(file -b "$binary")" in
+            *Mach-O*) lipo -verify_arch arm64 x86_64 "$binary" ;;
+        esac
+    done
+' sh {} +
+"$app/Contents/MacOS/SSSports" --smoke-test

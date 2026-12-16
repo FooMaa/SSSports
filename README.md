@@ -189,18 +189,18 @@ GitHub Actions запускает workflow **Desktop installers** при push, p
 | --- | --- |
 | Linux x86_64 | `SSSports-linux-x86_64.sh`, запуск через `sh` |
 | Windows x86_64 | `SSSports-windows-x86_64.exe`, установка через NSIS |
-| macOS Apple Silicon | `SSSports-macos-arm64.dmg` |
-| macOS Intel | `SSSports-macos-x86_64.dmg` |
+| macOS Apple Silicon и Intel | `SSSports-macos-universal2.dmg` |
 
 На Mac откройте образ и перетащите SSSports в «Программы». Сборки не подписаны
 сертификатом Apple Developer ID и не прошли нотариальное заверение Apple.
 Из-за этого macOS может заблокировать первый запуск. Профиль хранится в
 `~/Library/Application Support/SSSports`.
 
-Для локальной сборки на Mac используйте Python 3.12 с Tk для своей архитектуры.
+Для локальной сборки на Mac используйте Python 3.12 Universal 2 с Tk с сайта python.org.
 После установки зависимостей из `requirements-build.txt` выполните
 `sh packaging/build-macos.sh`. Скрипт создаёт образ, монтирует его, копирует
-приложение во временную папку и проверяет запуск.
+приложение во временную папку, проверяет наличие кода arm64 и x86_64 в каждом
+нативном модуле и запускает приложение на архитектуре сборочной машины.
 
 Для локальной сборки на Windows и Linux установите `requirements-build.txt` и выполните:
 
