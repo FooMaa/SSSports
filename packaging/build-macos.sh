@@ -30,11 +30,16 @@ ditto "$work/mount/SSSports.app" "$work/Applications/SSSports.app"
 hdiutil detach "$work/mount"
 app="$work/Applications/SSSports.app"
 # Check the installed executable as well as Python, Tcl/Tk, extensions and libraries.
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/SSSports"
+lipo "$app/Contents/MacOS/SSSports" -verify_arch arm64 x86_64
 find "$app/Contents/Frameworks" -type f -exec sh -ec '
     for binary do
         case "$(file -b "$binary")" in
-            *Mach-O*) lipo -verify_arch arm64 x86_64 "$binary" ;;
+            *Mach-O*)
+                lipo "$binary" -verify_arch arm64 x86_64 || {
+                    echo "::error::Not a Universal 2 binary: $binary" >&2
+                    exit 1
+                }
+                ;;
         esac
     done
 ' sh {} +
