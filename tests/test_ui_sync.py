@@ -140,3 +140,39 @@ class DesktopSyncTests(unittest.TestCase):
                 self.assertEqual(schedule.call_args.args[0], 30000)
                 schedule.call_args.args[1]()
                 self.assertEqual(clear.call_count, 2 if contents == app.key else 1)
+
+    def test_choice_styles_and_native_editing(self):
+        app = self.app
+        app.demo()
+
+        def choices(parent):
+            for widget in parent.winfo_children():
+                if isinstance(widget, ui.ttk.Combobox):
+                    yield widget
+                else:
+                    yield from choices(widget)
+
+        for panel, count in (("Прогноз", 3), ("Анализ", 4), ("Забеги", 1), ("Дневник", 2)):
+            app.show(panel)
+            app.root.update()
+            boxes = list(choices(app.body))
+            self.assertEqual(len(boxes), count)
+            for box in boxes:
+                self.assertIn(box.cget("style"), ("Blue.TCombobox", "Violet.TCombobox", "Teal.TCombobox"))
+                arrow = box.identify(box.winfo_width() - 18, box.winfo_height() // 2)
+                self.assertTrue(arrow.endswith("downarrow"), arrow)
+            if panel == "Прогноз":
+                rink = next(box for box in boxes if box.instate(["!readonly"]))
+                rink.delete(0, "end")
+                rink.insert(0, "Коломна")
+                self.assertEqual(rink.get(), "Коломна")
+
+        editor = ui.diary_view.Editor(app, {}, {}, ui.CARD, ui.MUTED, ui.font)
+        self.assertEqual({box.cget("style") for box in choices(editor.win)},
+                         {"Card.Blue.TCombobox", "Card.Teal.TCombobox", "Card.Violet.TCombobox"})
+        editor.fields["sport"].set("Вело")
+        editor.fields["sport"].event_generate("<<ComboboxSelected>>")
+        app.root.update()
+        self.assertEqual(editor.kind.get(), "Ускорения")
+        editor.win.destroy()
+        self.assertFalse(self.callbacks)

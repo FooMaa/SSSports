@@ -15,7 +15,7 @@ from .sources import (GARMIN_HISTORY_DAYS, GARMIN_KEY_PAGE, ZONES, SourceError, 
                       sync_local_garmin, sync_skater)
 
 from .theme import (ACCENT, BG, BLUE, CARD, INK, INTENSITIES, LINE, METRICS, MUTED, NAVY, banner, configure,
-                    font, logo, scroll_page, skating_art)
+                    choice, font, logo, scroll_page, skating_art)
 
 
 class App:
@@ -536,13 +536,13 @@ class App:
             if not analysis:
                 ttk.Button(choices, text="Обновить", command=self.refresh).pack(side="right", padx=(10, 0))
             self.label(choices, "Дней до старта", 10, tone=MUTED).pack(side="left", padx=(0, 4))
-            box = ttk.Combobox(choices, state="readonly", values=list(range(8)), width=3,
-                               textvariable=self.horizon, font=font(10))
+            box = choice(choices, "Violet", state="readonly", values=list(range(8)), width=2,
+                         textvariable=self.horizon, justify="center", font=font(10, "bold"))
             box.pack(side="left", padx=(0, 12))
             box.bind("<<ComboboxSelected>>", lambda _: self.show())
         self.label(choices, "Дистанция, м", 10, tone=MUTED).pack(side="left", padx=(0, 4))
-        dist = ttk.Combobox(choices, state="readonly", values=distances, width=6,
-                            textvariable=self.distance, font=font(10))
+        dist = choice(choices, "Blue", state="readonly", values=distances, width=6,
+                      textvariable=self.distance, justify="center", font=font(10, "bold"))
         dist.pack(side="left")
 
         def distance_changed(_):

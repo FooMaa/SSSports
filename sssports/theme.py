@@ -1,7 +1,10 @@
 """Desktop palette, typography and native canvas artwork."""
+from io import BytesIO
 import sys
 import tkinter as tk
 from tkinter import ttk
+
+from PIL import Image, ImageDraw
 
 BG = "#eff4fc"
 CARD = "#ffffff"
@@ -51,10 +54,10 @@ def configure(root):
     style.configure("Selected.TButton", background="#2355b0", foreground=CARD,
                     padding=(15, 11), font=font(10, "bold"))
     style.map("Selected.TButton", background=[("active", "#3167c8")])
-    for control in ("TEntry", "TCombobox"):
-        style.configure(control, padding=6, fieldbackground=CARD, bordercolor="#bfcede",
-                        lightcolor=CARD, darkcolor=CARD, background=CARD, arrowcolor=INK)
-        style.map(control, fieldbackground=[("readonly", CARD)], bordercolor=[("focus", ACCENT)])
+    style.configure("TEntry", padding=6, fieldbackground=CARD, bordercolor="#bfcede",
+                    lightcolor=CARD, darkcolor=CARD, background=CARD)
+    style.map("TEntry", bordercolor=[("focus", ACCENT)])
+    configure_choices(root, style)
     style.configure("Section.TButton", background=CARD, foreground=MUTED, padding=(10, 9), font=font(10, "bold"))
     style.configure("ActiveTab.TButton", background=ACCENT, foreground=CARD, padding=(10, 9), font=font(10, "bold"))
     style.map("ActiveTab.TButton", background=[("active", "#005550")])
@@ -67,7 +70,91 @@ def configure(root):
                     padding=(5, 9), relief="flat")
     style.configure("Vertical.TScrollbar", background="#c6d6e6", troughcolor=BG, borderwidth=0,
                     arrowcolor=MUTED, arrowsize=13)
-    root.option_add("*TCombobox*Listbox.font", font(10))
+
+
+# Accent, text, field, border. The same choice keeps its color across pages.
+CHOICES = {
+    "Blue": (BLUE, "#143f87", "#e7f0ff", "#9cbbf6"),
+    "Violet": ("#7151bf", "#50318e", "#f0ebff", "#bdaaf1"),
+    "Teal": (ACCENT, "#00564f", "#e0f8f2", "#80d3c4"),
+}
+
+
+def configure_choices(root, style):
+    """Style native comboboxes without replacing their keyboard or editing behavior."""
+    # Ttk keeps Tcl image names only. Keep the corresponding objects with this root.
+    if hasattr(root, "_choice_images"):
+        return
+    root._choice_images = []
+
+    def picture(size, paint):
+        scale = 4
+        image = Image.new("RGBA", tuple(scale * n for n in size))
+        paint(ImageDraw.Draw(image))
+        png = BytesIO()
+        image.resize(size, Image.Resampling.LANCZOS).save(png, format="PNG")
+        icon = tk.PhotoImage(master=root, data=png.getvalue())
+        root._choice_images.append(icon)
+        return icon
+
+    def field(fill, outline, weight=1):
+        return picture((22, 22), lambda draw: draw.rounded_rectangle(
+            (0, 0, 87, 87), 33, fill=fill, outline=outline, width=weight * 4))
+
+    def arrow(fill, opened=False):
+        def paint(draw):
+            draw.rounded_rectangle((0, 0, 111, 111), 26, fill=fill)
+            points = [(34, 48), (56, 68), (78, 48)]
+            if opened:
+                points = [(x, 112 - y) for x, y in points]
+            draw.line(points, fill=CARD, width=10, joint="curve")
+        return picture((33, 28), paint)
+
+    disabled_field = field("#f2f4f8", "#ced8e7")
+    disabled_arrow = arrow("#9baabd")
+    for color, (accent, text, tint, border) in CHOICES.items():
+        name = color + ".TCombobox"
+        edge, button = color + ".field", color + ".downarrow"
+        focus = field(tint, accent, 2)
+        style.element_create(edge, "image", field(tint, border),
+                             ("disabled", disabled_field), ("pressed", focus), ("focus", focus),
+                             ("active", field(tint, accent)), border=10, padding=0, sticky="nsew")
+        style.element_create(button, "image", arrow(accent), ("disabled", disabled_arrow),
+                             ("pressed", arrow(text, True)), ("active", arrow(text)))
+        style.layout(name, [(edge, {"sticky": "nsew", "children": [
+            (button, {"side": "right", "sticky": ""}),
+            ("Combobox.padding", {"sticky": "nsew", "children": [
+                ("Combobox.textarea", {"sticky": "nsew"})]})]})])
+        style.configure(name, padding=(10, 8, 4, 8), foreground=text, insertcolor=text,
+                        selectbackground=accent, selectforeground=CARD, fieldbackground=tint)
+        # The corners outside the rounded field match the page or dialog behind it.
+        style.map("Card." + name, background=[("", CARD)])
+        style.map(name, background=[("", BG)], foreground=[("disabled", MUTED), ("!disabled", text)],
+                  fieldbackground=[("disabled", "#f2f4f8"), ("!disabled", tint)],
+                  selectbackground=[("readonly", tint)], selectforeground=[("readonly", text)])
+    for key, value in {
+        "font": font(10), "selectForeground": CARD,
+        "selectBorderWidth": 3, "borderWidth": 0, "highlightThickness": 0,
+    }.items():
+        root.option_add("*TCombobox*Listbox." + key, value)
+    style.configure("ComboboxPopdownFrame", borderwidth=1, relief="flat", background="#a6bff1")
+
+
+def choice(parent, color, **options):
+    options.setdefault("font", font(10))
+    prefix = "Card." if parent.cget("background") == CARD else ""
+    # Scope the native dropdown list colors by widget name. Names can be reused
+    # on different pages, keeping the Tk option database independent of redraws.
+    stem = "pick" + color
+    name = stem
+    index = 1
+    while name in parent.children:
+        index += 1
+        name = f"{stem}{index}"
+    accent, text, tint, _ = CHOICES[color]
+    for key, value in (("background", tint), ("foreground", text), ("selectBackground", accent)):
+        parent.option_add(f"*{name}*Listbox.{key}", value)
+    return ttk.Combobox(parent, name=name, style=prefix + color + ".TCombobox", **options)
 
 
 def logo(parent):

@@ -7,7 +7,7 @@ from .analysis_data import (KINDS, build_report, environment, format_delta, load
                             race_choice, recent_starts, scenario, weather_key, with_environment)
 from .model import clock_time
 from .sources import SourceError
-from .theme import ACCENT, BG, CARD, CORAL, INK, MINT, MUTED, SKY, font, scroll_page
+from .theme import ACCENT, BG, CARD, CORAL, INK, MINT, MUTED, SKY, choice, font, scroll_page
 from .venues import isu_venues, kind_catalog, race_kind, track_directory
 
 def update_catalog(app, today):
@@ -103,7 +103,7 @@ def rink_picker(app, parent, today):
     current = scenario(app, today)[1]
     if current:
         locations.add(current)
-    box = ttk.Combobox(parent, values=sorted(locations), width=15, font=font(10))
+    box = choice(parent, "Teal", values=sorted(locations), width=15)
     box.set(current)
     box.bind("<<ComboboxSelected>>", lambda _: select_rink(app, box.get()))
     box.bind("<Return>", lambda _: select_rink(app, box.get()))
@@ -139,7 +139,7 @@ def rink_options(app, today):
             place.configure(state="readonly")
         place.pack(fill="x")
         caption("Тип катка")
-        kind = ttk.Combobox(frame, values=KINDS, state="readonly", font=font(10))
+        kind = choice(frame, "Teal", values=KINDS, state="readonly")
         kind.set(options.get("kind") or "Авто")
         kind.pack(fill="x")
         caption("Поправка льда, %")
@@ -291,7 +291,7 @@ def render(app, today, result):
     rink_picker(app, controls, today).grid(row=1, column=0, sticky="ew", padx=(0, 8))
     titles = [f"{date.fromisoformat(r['date']):%d.%m.%Y} · {clock_time(r['seconds'], 2)} · "
               f"{r.get('location') or '—'} · {race_kind(app.data, r) or 'тип неизвестен'}" for r in races]
-    previous = ttk.Combobox(controls, values=titles, state="readonly", width=16, font=font(10))
+    previous = choice(controls, "Blue", values=titles, state="readonly", width=16)
     previous.current(races.index(reference))
     previous.grid(row=1, column=1, sticky="ew", padx=(0, 8))
 

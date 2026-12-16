@@ -5,7 +5,7 @@ from tkinter import messagebox, ttk
 from uuid import uuid4
 
 from . import storage
-from .theme import CORAL, GOLD, INK, LILAC, MINT, SKY
+from .theme import CORAL, GOLD, INK, LILAC, MINT, SKY, choice
 from .training import (BLOCKS, SPORTS, block_text, combine, describe, imported_activities, make_block,
                        numeric, pulse, validate_entry)
 
@@ -30,8 +30,8 @@ def render(app, *, bg, card, muted, accent, font):
     imports = imported_activities(app.data)
     notes = app.data.get("diary", [])
     sessions = combine(imports, notes)
-    period = ttk.Combobox(header, font=font(10), state="readonly", width=13, values=("7 дней", "30 дней", "90 дней", "Всё время"))
-    sport = ttk.Combobox(header, font=font(10), state="readonly", width=16, values=("Все виды", *SPORTS))
+    period = choice(header, "Violet", state="readonly", width=11, values=("7 дней", "30 дней", "90 дней", "Всё время"))
+    sport = choice(header, "Teal", state="readonly", width=16, values=("Все виды", *SPORTS))
     period.set(getattr(app, "diary_period", "Всё время"))
     sport.set(getattr(app, "diary_sport", "Все виды"))
 
@@ -192,7 +192,7 @@ class Editor:
         self.fields["sport"].bind("<<ComboboxSelected>>", self.sport_changed)
         self.fields["date"].bind("<FocusOut>", self.link_choices)
         self.link = tk.StringVar(value=note.get("link", session.get("activity", "auto")) or "")
-        self.links = ttk.Combobox(win, state="readonly", font=font(10))
+        self.links = choice(win, "Blue", state="readonly")
         self.links.pack(fill="x", pady=(8, 2))
         self.links.bind("<<ComboboxSelected>>", self.pick)
         self.link_choices()
@@ -237,7 +237,8 @@ class Editor:
         var = tk.StringVar(value=f"{value:.5f}".rstrip("0").rstrip(".") if isinstance(value, float)
                            else "" if value is None else str(value))
         if choices:
-            box = ttk.Combobox(frame, values=choices, state="readonly", width=width, textvariable=var, font=self.font(10))
+            box = choice(frame, "Teal" if choices == SPORTS else "Violet", values=choices,
+                         state="readonly", width=width, textvariable=var)
         else:
             box = ttk.Entry(frame, width=width, textvariable=var, font=self.font(10))
         box.var = var
