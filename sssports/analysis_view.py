@@ -8,6 +8,7 @@ from .conditions import compare_track_marks, comparison_factors, recent_starts
 from .model import (clock_time, compare_recovery, fatigue_coefficient, recovery_readings,
                     recovery_seconds)
 from .sources import SourceError
+from .theme import INK, NAVY, MINT
 from .training import DAILY_RETENTION, WINDOW, describe, preparation, pulse, sport_summary, training_days
 from .venues import Track, TrackMark, Venue, isu_venues, resolve_venue, three_year_start, track_directory, venue_records
 from .weather import fetch_weather
@@ -207,7 +208,7 @@ def render(app, today, result, *, bg, card, muted, accent, font):
     _, rink, past_city, past_day, target_options, past_options = context
     comparison = rink_comparison(app, today, context)
 
-    canvas = tk.Canvas(app.body, bg=bg, borderwidth=0, highlightthickness=0)
+    canvas = tk.Canvas(app.body, bg=bg, borderwidth=0, highlightthickness=0, yscrollincrement=24)
     scroll = ttk.Scrollbar(app.body, orient="vertical", command=canvas.yview)
     canvas.configure(yscrollcommand=scroll.set)
     scroll.pack(side="right", fill="y")
@@ -346,16 +347,35 @@ def render(app, today, result, *, bg, card, muted, accent, font):
         box = app.card(layout)
         box.pack(fill="x", pady=(0, 10), before=before)
         app.label(box, title, 15, bg=card, bold=True).pack(fill="x")
-        app.label(box, description, 9, bg=card, tone=muted, wraplength=825, justify="left").pack(fill="x", pady=(3, 5))
+        detail = app.label(box, description, 9, bg=card, tone=muted, wraplength=825, justify="left")
+        detail.pack(fill="x", pady=(4, 12))
         grid = tk.Frame(box, bg=card)
         grid.pack(fill="x")
-        for column, header in enumerate(headers):
+        count = len(headers)
+        for column in range(count):
             grid.grid_columnconfigure(column, weight=1, uniform="compare")
-            app.label(grid, header, 9, bg=card, tone=muted, bold=True).grid(row=0, column=column, sticky="w")
-        for index, row in enumerate(rows, start=1):
+        cells = []
+        for index, row in enumerate([headers, *rows]):
+            total = str(row[0]).startswith(("Итого", "Все занятия"))
+            tint = "#e4edf8" if not index else "#ddf7f1" if total else "#f3f7fc" if index % 2 == 0 else card
             for column, value in enumerate(row):
-                app.label(grid, value, 9, bg=card, wraplength=810 // len(headers), justify="left").grid(
-                    row=index, column=column, sticky="w", pady=2)
+                delta = str(value).endswith(" с") and str(value).startswith(("+", "−"))
+                tone = muted if not index else INK
+                if delta:
+                    tone = "#aa4426" if str(value).startswith("+") else accent
+                cell = app.label(grid, value, 9, bg=tint, tone=tone, bold=not index or total or delta,
+                                 wraplength=790 // count, justify="left", padx=10, pady=7)
+                cell.grid(row=index, column=column, sticky="nsew")
+                cells.append(cell)
+
+        def reflow(event):
+            wrap = max(120, event.width // count - 26)
+            if int(cells[0].cget("wraplength")) != wrap:
+                for cell in cells:
+                    cell.configure(wraplength=wrap)
+                detail.configure(wraplength=max(400, event.width - 16))
+
+        grid.bind("<Configure>", reflow)
         return box
 
     weather_delta = sum(value or 0 for value in factors.values())
@@ -366,8 +386,17 @@ def render(app, today, result, *, bg, card, muted, accent, font):
         final = point.time + weather_delta
         previous_time = reference["seconds"]
         base_gap = result.baseline - previous_time
-        app.label(summary, f"Прогноз на {point.day:%d.%m} · {clock_time(final, 2)} · {format_delta(final - previous_time)} к факту",
-                  15, bg=card, tone=accent, bold=True).pack(fill="x", pady=(4, 0))
+        strip = tk.Frame(summary, bg=NAVY, padx=18, pady=10)
+        strip.pack(fill="x", pady=(12, 8))
+        for i, (caption, value) in enumerate((
+            (f"Прогноз на {point.day:%d.%m}", clock_time(final, 2)),
+            ("Прошлый старт", clock_time(previous_time, 2)),
+            ("Разница", format_delta(final - previous_time)),
+        )):
+            strip.grid_columnconfigure(i, weight=1, uniform="times")
+            app.label(strip, caption, 9, bg=NAVY, tone="#c6dbf3").grid(row=0, column=i, sticky="w")
+            color = MINT if i == 0 or i == 2 and final < previous_time else "#ffbd94" if i == 2 and final > previous_time else card
+            app.label(strip, value, 18, bg=NAVY, tone=color, bold=True).grid(row=1, column=i, sticky="w")
         low, high = clock_time(final - point.margin, 2), clock_time(final + point.margin, 2)
         app.label(summary, f"Ориентировочный диапазон {low}–{high}", 9, bg=card, tone=muted).pack(fill="x")
         app.label(summary, f"База по {result.race_count} датам · {clock_time(result.baseline, 2)} "
@@ -559,7 +588,7 @@ def render(app, today, result, *, bg, card, muted, accent, font):
         canvas.yview_moveto(form.winfo_y() / max(1, layout.winfo_height()))
 
     ttk.Button(actions, text="Старт и каток", command=jump_to_form).pack(side="left", padx=(0, 8))
-    ttk.Button(actions, text="Разбор тренировок", command=jump).pack(side="left")
+    ttk.Button(actions, text="Разбор тренировок", style="Accent.TButton", command=jump).pack(side="left")
     ttk.Button(actions, text="Открыть дневник", command=lambda: app.show("Дневник")).pack(side="left", padx=8)
     for state, title, days in ((recent, "Вклад тренировок в прогноз", horizon),
                                 (history, "Нагрузка перед прошлым забегом", 0)):

@@ -21,7 +21,7 @@ jobs:
           - os: windows-2022
             platform: windows-x86_64
             extension: exe
-          - os: macos-15
+          - os: macos-26
             platform: macos-arm64
             extension: dmg
           - os: macos-15-intel
@@ -53,7 +53,7 @@ jobs:
 
       - name: Bundle desktop application
         if: runner.os != 'macOS'
-        run: python -m PyInstaller --clean --noconfirm --onefile --windowed --name SSSports --collect-submodules keyring.backends main.py
+        run: python -m PyInstaller --clean --noconfirm --onefile --windowed --icon packaging/SSSports.ico --name SSSports --collect-submodules keyring.backends main.py
 
       - name: Package Linux installer
         if: runner.os == 'Linux'

@@ -5,6 +5,7 @@ from tkinter import messagebox, ttk
 from uuid import uuid4
 
 from . import storage
+from .theme import MINT, INK
 from .training import (BLOCKS, SPORTS, block_text, combine, describe, imported_activities, make_block,
                        numeric, pulse, validate_entry)
 
@@ -41,10 +42,16 @@ def render(app, *, bg, card, muted, accent, font):
     ttk.Button(header, text="+ Тренировка", style="Accent.TButton", command=edit).pack(side="right")
     for box in (period, sport):
         box.pack(side="right", padx=(0, 8))
-    top = app.card(app.body)
-    top.pack(fill="x", pady=(0, 10))
-    stats = app.label(top, "", 13, bold=True, tone=accent, bg=card)
-    stats.pack(fill="x")
+    navy = "#112e55"
+    top = tk.Frame(app.body, bg=navy, padx=16, pady=10)
+    top.pack(fill="x")
+    stats = []
+    for i, caption in enumerate(("Занятия", "Время", "Круги", "Тоннаж", "Нагрузка")):
+        top.grid_columnconfigure(i, weight=1, uniform="stats")
+        app.label(top, caption, 9, tone="#c6dbf3", bg=navy).grid(row=0, column=i, sticky="w")
+        value = app.label(top, "", 14, bold=True, tone=MINT if i in (0, 4) else card, bg=navy)
+        value.grid(row=1, column=i, sticky="w")
+        stats.append(value)
     if not imports:
         message = ("Garmin не вернул занятий за загруженные дни." if app.data.get("garmin_coverage", {}).get("Тренировки")
                    else "История тренировок Garmin ещё не загружена.")
@@ -57,14 +64,14 @@ def render(app, *, bg, card, muted, accent, font):
         message += " Garmin прервал загрузку. Повторите позже."
     if app.data.get("demo"):
         message = "Демо · изменения дневника действуют до выхода из демо."
-    app.label(top, message, 10, tone=muted, bg=card, wraplength=825, justify="left").pack(fill="x", pady=(4, 0))
+    app.label(app.body, message, 9, tone=muted, bg=bg, wraplength=865, justify="left").pack(fill="x", pady=6)
 
     bottom = app.card(app.body)
     bottom.pack(side="bottom", fill="x", pady=(10, 0))
     buttons = tk.Frame(bottom, bg=card)
     buttons.pack(side="bottom", fill="x", pady=(8, 0))
     details = tk.Text(bottom, height=5, bg=card, relief="flat", wrap="word", font=font(10),
-                      foreground="#16283e", highlightthickness=0)
+                      foreground=INK, highlightthickness=0)
     detail_scroll = ttk.Scrollbar(bottom, command=details.yview)
     detail_scroll.pack(side="right", fill="y")
     details.configure(yscrollcommand=detail_scroll.set)
@@ -81,6 +88,7 @@ def render(app, *, bg, card, muted, accent, font):
                                 (155, 175, 55, 188, 90, 142)):
         table.heading(col, text=title, anchor="w")
         table.column(col, width=size, stretch=col in ("kind", "hr", "source"))
+    table.tag_configure("stripe", background="#f3f7fc")
     shown = []
 
     def selected():
@@ -135,12 +143,14 @@ def render(app, *, bg, card, muted, accent, font):
         for i, s in enumerate(shown):
             when = date.fromisoformat(s["date"]).strftime("%d.%m.%Y") + "  " + s["time"]
             name = s["sport"] + (" · " + s["name"] if s.get("name") else "")
-            table.insert("", "end", iid=str(i), values=(when, name, f'{s["minutes"]:.1f}', pulse(s),
+            table.insert("", "end", iid=str(i), tags=("stripe",) if i % 2 else (), values=(when, name, f'{s["minutes"]:.1f}', pulse(s),
                                                        f'{s["load"]:.1f}', s["origin"]))
         counted = [s for s in shown if not s.get("pending")]
-        stats.configure(text=f'Занятий   {len(counted)}      Время   {sum(s["minutes"] for s in counted)/60:.1f} ч'
-                        f'      Круги   {sum(s["laps"] for s in counted)}      Тоннаж   {sum(s["volume"] for s in counted):g} кг'
-                        f'      Нагрузка   {sum(s["load"] for s in counted):.1f}')
+        totals = (str(len(counted)), f'{sum(s["minutes"] for s in counted)/60:.1f} ч',
+                  str(sum(s["laps"] for s in counted)), f'{sum(s["volume"] for s in counted):g} кг',
+                  f'{sum(s["load"] for s in counted):.1f}')
+        for label, value in zip(stats, totals):
+            label.configure(text=value.replace(".", ","))
         if shown:
             table.selection_set("0")
         select()
@@ -163,8 +173,8 @@ class Editor:
         win.title("Запись тренировки")
         win.transient(app.root)
         win.grab_set()
-        win.geometry("890x650")
-        win.minsize(845, 600)
+        win.geometry(f"{min(1010, win.winfo_screenwidth()-32)}x{min(740, win.winfo_screenheight()-90)}")
+        win.minsize(905, 630)
         win.bind("<Escape>", lambda _: win.destroy())
         bar = tk.Frame(win, bg=card)
         bar.pack(side="bottom", fill="x", pady=(10, 0))
@@ -190,7 +200,7 @@ class Editor:
         self.links.bind("<<ComboboxSelected>>", self.pick)
         self.link_choices()
         app.label(win, "Укажите общее время с паузами. Пульс и усилие необязательны. При привязке приоритет у пульса Garmin.",
-                  9, tone=muted, bg=card).pack(fill="x")
+                  9, tone=muted, bg=card, wraplength=850, justify="left").pack(fill="x")
         self.title("Круги, интервалы и силовая работа")
         row = tk.Frame(win, bg=card)
         row.pack(fill="x")
@@ -198,11 +208,11 @@ class Editor:
         self.kind.bind("<<ComboboxSelected>>", self.build_block)
         self.inputs = tk.Frame(row, bg=card)
         self.inputs.pack(side="left", fill="x", expand=True)
-        self.hint = app.label(win, "", 9, tone=muted, bg=card)
+        self.hint = app.label(win, "", 9, tone=muted, bg=card, wraplength=850, justify="left")
         self.hint.pack(fill="x", pady=(3, 5))
         actions = tk.Frame(win, bg=card)
         actions.pack(fill="x", pady=(0, 6))
-        self.add = ttk.Button(actions, text="+ Добавить серию", command=self.add_block)
+        self.add = ttk.Button(actions, text="+ Добавить серию", style="Accent.TButton", command=self.add_block)
         self.add.pack(side="left")
         ttk.Button(actions, text="Изменить серию", command=self.edit_block).pack(side="left", padx=8)
         ttk.Button(actions, text="Убрать серию", command=self.remove_block).pack(side="left")

@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$work/content" "$work/mount" "$work/Applications"
-python -m PyInstaller --clean --noconfirm --onedir --windowed --name SSSports \
+python -m PyInstaller --clean --noconfirm --onedir --windowed --icon packaging/SSSports.icns --name SSSports \
     --osx-bundle-identifier com.github.foomaa.sssports --target-arch "$arch" \
     --collect-submodules keyring.backends main.py
 ditto dist/SSSports.app "$work/content/SSSports.app"

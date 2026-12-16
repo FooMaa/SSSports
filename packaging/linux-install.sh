@@ -12,7 +12,8 @@ fi
 
 app_dir=${1:-"${XDG_DATA_HOME:-"$HOME/.local/share"}/sssports-app"}
 menu_dir=${XDG_DATA_HOME:-"$HOME/.local/share"}/applications
-mkdir -p -- "$app_dir" "$menu_dir"
+icon_dir=${XDG_DATA_HOME:-"$HOME/.local/share"}/icons/hicolor/256x256/apps
+mkdir -p -- "$app_dir" "$menu_dir" "$icon_dir"
 app_dir=$(cd -- "$app_dir" && pwd -P)
 tmp_app=$(mktemp "$app_dir/.SSSports.XXXXXXXX")
 tmp_entry=
@@ -33,12 +34,14 @@ cat > "$tmp_entry" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=SSSports
+Icon=sssports
 Comment=Прогноз результата в конькобежном спорте
 Exec="$desktop_exec"
 Terminal=false
 Categories=Sports;Utility;
 DESKTOP
 chmod 644 "$tmp_entry"
+printf '%s' '__SSSPORTS_ICON__' | base64 -d > "$icon_dir/sssports.png"
 mv -fT -- "$tmp_app" "$app_dir/SSSports"
 mv -fT -- "$tmp_entry" "$menu_dir/sssports.desktop"
 printf 'Installed SSSports. Launch it from your applications menu or run:\n  %s/SSSports\n' "$app_dir"

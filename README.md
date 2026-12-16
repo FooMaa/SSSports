@@ -205,7 +205,7 @@ GitHub Actions запускает workflow **Desktop installers** при push, p
 Для локальной сборки на Windows и Linux установите `requirements-build.txt` и выполните:
 
 ```bash
-python -m PyInstaller --clean --noconfirm --onefile --windowed --name SSSports --collect-submodules keyring.backends main.py
+python -m PyInstaller --clean --noconfirm --onefile --windowed --icon packaging/SSSports.ico --name SSSports --collect-submodules keyring.backends main.py
 ```
 
 На Linux затем выполните `sh packaging/build-linux.sh`. Установщик добавит

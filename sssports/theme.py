@@ -1,0 +1,169 @@
+"""Desktop palette, typography and native canvas artwork."""
+import sys
+import tkinter as tk
+from tkinter import ttk
+
+BG = "#edf2f8"
+CARD = "#ffffff"
+INK = "#102441"
+MUTED = "#50657e"
+ACCENT = "#006c68"
+NAVY = "#0b1c36"
+LINE = "#dce6f1"
+MINT = "#57efd1"
+BLUE = "#2667d9"
+FONT = {"win32": "Segoe UI", "darwin": "Helvetica Neue"}.get(sys.platform, "Noto Sans")
+
+
+def font(size, weight="normal"):
+    # Pixel sizes keep dropdowns, labels and the graph on the same scale.
+    return FONT, -round(size * 1.35 + (3 if size < 12 else 2)), weight
+
+
+def configure(root):
+    style = ttk.Style(root)
+    style.theme_use("clam")
+    style.configure(".", font=font(10), foreground=INK)
+    style.configure("TButton", background="#dfebf7", padding=(13, 7), borderwidth=0, font=font(9, "bold"))
+    style.map("TButton", background=[("active", "#cddff4")], foreground=[("disabled", "#8191a4")])
+    style.configure("Accent.TButton", background=ACCENT, foreground="white", padding=(17, 9))
+    style.map("Accent.TButton", background=[("active", "#005550")])
+    style.configure("Nav.TButton", background=NAVY, foreground="#bdcde0", padding=(15, 11), font=font(10))
+    style.map("Nav.TButton", background=[("active", "#193353")])
+    style.configure("Selected.TButton", background="#183657", foreground=MINT,
+                    padding=(15, 11), font=font(10, "bold"))
+    style.map("Selected.TButton", background=[("active", "#224264")])
+    for control in ("TEntry", "TCombobox"):
+        style.configure(control, padding=6, fieldbackground=CARD, bordercolor="#bfcede",
+                        lightcolor=CARD, darkcolor=CARD, background=CARD, arrowcolor=INK)
+        style.map(control, fieldbackground=[("readonly", CARD)], bordercolor=[("focus", ACCENT)])
+    style.configure("Status.TLabel", background=BG, foreground=MUTED, font=font(9))
+    style.configure("Treeview", background=CARD, fieldbackground=CARD, rowheight=37, borderwidth=0)
+    style.map("Treeview", background=[("selected", "#c9f4ed")], foreground=[("selected", "#004e48")])
+    style.configure("Treeview.Heading", font=font(9, "bold"), background="#e0eaf6",
+                    padding=(5, 9), relief="flat")
+    style.configure("Vertical.TScrollbar", background="#c6d6e6", troughcolor=BG, borderwidth=0,
+                    arrowcolor=MUTED, arrowsize=13)
+    root.option_add("*TCombobox*Listbox.font", font(10))
+
+
+def logo(parent):
+    mark = tk.Canvas(parent, width=47, height=38, bg=NAVY, highlightthickness=0)
+    for x, y, color in [(0, 15, "#619aff"), (11, 9, "#2cc0e3"), (22, 3, MINT)]:
+        mark.create_polygon(x, 33, x+9, 33, x+9+(33-y)*.49, y, x+(33-y)*.49, y, fill=color)
+    mark.pack(side="left", padx=(0, 8))
+
+
+def skating_art(canvas, right, bottom, scale):
+    """Draw the skater in profile, in a low gliding position."""
+    def coords(points):
+        return [(right + (x-230)*scale, bottom + (y-134)*scale) for x, y in points]
+
+    def shape(color, *points):
+        canvas.create_polygon(coords(points), fill=color)
+
+    def stroke(color, width, *points):
+        canvas.create_line(coords(points), fill=color, width=width*scale, capstyle="round", joinstyle="round")
+
+    for i, width in enumerate((58, 34, 72, 39)):
+        y = 44 + i*17
+        stroke("#3875ae", 1.5, (81-width, y), (81, y))
+    stroke("#427db5", 2, (9, 126), (228, 126))
+    stroke(MINT, 1, (115, 130), (196, 130))
+    # Trailing leg, skate, and rear arm.
+    shape("#517fd9", (89, 49), (108, 61), (77, 89), (32, 99), (28, 93), (63, 74))
+    shape("#82b3fc", (63, 74), (89, 49), (95, 55), (73, 79), (33, 96), (28, 93))
+    shape("#081e3e", (32, 92), (35, 101), (24, 108), (16, 106), (23, 94))
+    stroke("#d2efff", 2, (12, 107), (37, 112))
+    shape("#3465b6", (147, 24), (113, 24), (75, 35), (62, 33), (73, 28), (111, 12), (152, 15))
+    # Bent knee and supporting leg.
+    shape("#2762ca", (87, 48), (108, 45), (156, 74), (157, 83), (120, 116),
+          (108, 113), (130, 82), (89, 68), (82, 57))
+    shape("#9bc3ff", (131, 81), (151, 77), (145, 87), (114, 114), (108, 113))
+    shape("#0a234c", (108, 111), (122, 114), (141, 119), (140, 123), (104, 123))
+    stroke("#f1fcff", 2.4, (98, 125), (149, 125))
+    # Suit, shoulder stripe and reaching arm.
+    shape("#d9f6ff", (82, 55), (88, 42), (127, 19), (147, 14), (164, 20),
+          (173, 35), (154, 48), (114, 53), (105, 61))
+    shape("#54ead1", (85, 49), (121, 29), (147, 23), (162, 34), (132, 43), (108, 59), (89, 62))
+    shape("#158ea7", (84, 55), (112, 47), (144, 33), (156, 45), (116, 53), (105, 65), (90, 67))
+    shape("#4481ee", (155, 23), (168, 29), (158, 53), (185, 68), (181, 75),
+          (140, 59), (139, 49))
+    stroke("#92ccff", 3, (160, 30), (150, 52), (174, 66))
+    shape("#081e3e", (184, 67), (201, 74), (202, 79), (191, 77), (180, 74))
+    # Helmet and visor.
+    shape("#162f57", (164, 24), (174, 16), (199, 21), (198, 35), (188, 45), (169, 38))
+    shape("#f1fcff", (162, 22), (169, 10), (186, 6), (199, 11), (207, 23), (177, 27))
+    shape("#58ebce", (177, 26), (206, 22), (196, 34), (183, 34))
+    stroke("#2873c0", 2, (170, 19), (183, 13), (194, 13))
+
+
+def banner(parent, items, *, height=152):
+    canvas = tk.Canvas(parent, bg="#112e55", height=height, highlightthickness=0)
+    canvas.pack(fill="x", pady=(0, 14))
+
+    def paint(event):
+        w, h = event.width, event.height
+        canvas.delete("all")
+        art = min(w * .24, h * 1.9)
+        for offset, color in ((45, "#153963"), (15, "#194677"), (-20, "#205289")):
+            x = w-art-offset
+            canvas.create_polygon(x-45, h, x+45, 0, w, 0, w, h, fill=color)
+        skating_art(canvas, w-12, h-9, min((h-14)/134, art/230))
+        step = (w-art-8)/len(items)
+        for i, (caption, value, detail) in enumerate(items):
+            x = i * step + 23
+            if i:
+                canvas.create_line(x-19, 25, x-19, h-25, fill="#345578")
+            canvas.create_text(x, 25, text=caption, font=font(10, "bold"), fill="#c6dbf3", anchor="w")
+            size = 27 if i < 2 else 21
+            label = canvas.create_text(x, h/2-3, text=value, font=font(size, "bold"),
+                                       fill=MINT if i == 0 else CARD, anchor="w")
+            while canvas.bbox(label)[2] - x > step-35 and size > 14:
+                size -= 1
+                canvas.itemconfigure(label, font=font(size, "bold"))
+            canvas.create_text(x, h-27, text=detail, width=step-25, font=font(9), fill="#c6dbf3", anchor="w")
+
+    canvas.bind("<Configure>", paint)
+    return canvas
+
+
+def scroll_page(parent):
+    """Give shorter screens a scrollable page while letting charts fill tall windows."""
+    canvas = tk.Canvas(parent, bg=BG, highlightthickness=0, yscrollincrement=24)
+    scroll = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+    canvas.configure(yscrollcommand=scroll.set)
+    canvas.pack(side="left", fill="both", expand=True)
+    layout = tk.Frame(canvas, bg=BG)
+    window = canvas.create_window((0, 0), window=layout, anchor="nw")
+
+    def fit(_):
+        height = max(layout.winfo_reqheight(), canvas.winfo_height())
+        if height > canvas.winfo_height() and not scroll.winfo_manager():
+            scroll.pack(side="right", fill="y")
+        elif height <= canvas.winfo_height() and scroll.winfo_manager():
+            scroll.pack_forget()
+        canvas.itemconfigure(window, width=canvas.winfo_width(),
+                             height=0 if height > canvas.winfo_height() else height)
+        canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), height))
+
+    def wheel(event):
+        canvas.yview_scroll(-2 if event.num == 4 or event.delta > 0 else 2, "units")
+
+    def bind(widget):
+        if not isinstance(widget, ttk.Combobox):
+            for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                widget.bind(event, wheel, add="+")
+        for child in widget.winfo_children():
+            bind(child)
+
+    canvas.bind("<Configure>", fit)
+    layout.bind("<Configure>", fit)
+    def ready():
+        bind(canvas)
+        for child in layout.winfo_children():
+            child.bind("<Configure>", fit, add="+")
+        fit(None)
+
+    canvas.after_idle(ready)
+    return layout

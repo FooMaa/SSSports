@@ -6,6 +6,8 @@ InstallDirRegKey HKCU "Software\SSSports" "InstallDir"
 RequestExecutionLevel user
 
 !include "MUI2.nsh"
+!define MUI_ICON "SSSports.ico"
+!define MUI_UNICON "SSSports.ico"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
