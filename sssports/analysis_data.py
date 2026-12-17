@@ -112,8 +112,8 @@ def rink_kind(options, venue):
     return venue.kind if venue else None
 
 
-def environment(app, today, baseline, day):
-    context = scenario(app, today)
+def environment(app, today, baseline, day, *, context=None):
+    context = context or scenario(app, today)
     _, _, _, _, target_options, past_options = context
     weather, past, _ = app.rink_weather.get(weather_key(today, context), ({}, {}, []))
     future = weather.get(day.isoformat(), {})
@@ -151,8 +151,9 @@ def with_environment(app, today, result):
         return None
     points = []
     correction = 0.0
+    context = scenario(app, today)
     for point in result.points:
-        factors, _, _ = environment(app, today, result.baseline, point.day)
+        factors, _, _ = environment(app, today, result.baseline, point.day, context=context)
         correction = sum(value or 0 for value in factors.values())
         points.append(replace(point, time=point.time + correction))
     return replace(result, points=points,
@@ -235,7 +236,7 @@ def explain_difference(effects, difference):
     return " ".join(pieces)
 
 
-def build_report(app, today, result):
+def build_report(app, today, result, *, daily=None):
     context = scenario(app, today)
     reference, rink, past_city, past_day, target_options, past_options = context
     if not reference:
@@ -256,14 +257,15 @@ def build_report(app, today, result):
         conditions_note = "Типы катков различаются. Условия и рекорды прошлого старта на прогноз не влияют."
     point = result.points[-1] if result else None
     target_day = today if point is None else point.day
-    factors, past, future = environment(app, today, result.baseline if result else 0, target_day)
+    factors, past, future = environment(app, today, result.baseline if result else 0, target_day, context=context)
     if not mixed and (not future or not past):
         conditions_note += " Для сравнения погоды не хватает данных."
     if result is None:
         factors = {label: None for label in factors}
     current = recovery_readings(app.data.get("daily", {}), today)
     historical = recovery_readings(app.data.get("daily", {}), past_day, before_race=True)
-    daily = training_days(app.data)
+    if daily is None:
+        daily = training_days(app.data)
     history = preparation(daily, past_day, before_race=True)
     recent = preparation(daily, today)
     historical_load = history["known"]

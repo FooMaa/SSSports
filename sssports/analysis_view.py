@@ -7,7 +7,7 @@ from .analysis_data import (KINDS, build_report, environment, format_delta, load
                             race_choice, recent_starts, scenario, weather_key, with_environment)
 from .model import clock_time
 from .sources import SourceError
-from .theme import ACCENT, BG, CARD, CORAL, INK, MINT, MUTED, SKY, choice, font, scroll_page
+from .theme import ACCENT, BG, CARD, CORAL, INK, MINT, MUTED, SKY, choice, font, scroll_page, selection_detail
 from .venues import isu_venues, kind_catalog, race_kind, track_directory
 
 def update_catalog(app, today):
@@ -23,6 +23,7 @@ def update_catalog(app, today):
         app.data.setdefault("track_kinds", {}).update(catalog)
         app.data["track_catalog_date"] = today.isoformat()
         app.save_start_conditions()
+        app.discard_hidden_pages()
         if app.open_panel in ("Анализ", "Прогноз", "Забеги"):
             app.show()
 
@@ -62,7 +63,8 @@ def update_weather(app, today, *, force=False):
             app.rink_conditions[rink_key] = comparison
         notice = " ".join(issues) if issues else "Обновлены данные катков и погода"
         app.status.set(" ".join(filter(None, (app.garmin_error, notice))))
-        if app.open_panel in ("Анализ", "Прогноз"):
+        app.discard_hidden_pages()
+        if app.open_panel in ("Анализ", "Прогноз", "Забеги"):
             app.show()
             if app.open_panel == "Прогноз" and weather_key(today, scenario(app, today)) != key:
                 update_weather(app, today)
@@ -226,44 +228,53 @@ def show_table(app, parent, section, effects=None):
         label.pack(fill="x", pady=(4, 10))
         label.bind("<Configure>", lambda e: label.configure(wraplength=max(400, e.width - 8)))
     paragraph(section.description)
-    grid = tk.Frame(box, bg=CARD)
+    grid = tk.Canvas(box, bg=CARD, width=1, height=1, highlightthickness=0)
     grid.pack(fill="x")
     widths = (27, 24, 49) if effects else (36, 32, 32) if len(section.headers) == 3 else (25, 27, 27, 21)
-    for col, weight in enumerate(widths):
-        grid.columnconfigure(col, weight=weight, uniform="col")
     amounts = dict(effects or ())
     maximum = max((abs(v) for v in amounts.values()), default=0) or 1
-    cells = []
-    for i, row in enumerate([section.headers, *section.rows]):
-        total = row[0].startswith(("Итого", "Все занятия"))
-        bg = "#dfeaff" if not i else "#dff7f0" if total else "#f3f7fc" if i % 2 == 0 else CARD
-        for j, text in enumerate(row):
-            delta = text.endswith(" с") and text.startswith(("+", "−"))
-            tone = ("#a3401e" if text.startswith("+") else ACCENT) if delta else INK
-            cell = tk.Frame(grid, bg=bg)
-            cell.grid(row=i, column=j, sticky="nsew")
-            bar = j == 1 and row[0] in amounts
-            label = app.label(cell, text, 9 if not i else 10, bg=bg, tone=tone,
-                              bold=not i or total or delta, wraplength=160, justify="left", pady=8)
-            label.pack(side="right" if bar else "left", padx=10, fill="x", expand=not bar)
-            cells.append((j, label, bar))
-            if bar:
-                amount = amounts[row[0]]
-                line = tk.Canvas(cell, bg=bg, width=1, height=18, highlightthickness=0)
-                line.pack(fill="x", expand=True, padx=(8, 0))
-                def draw(e, value=amount):
-                    mid = e.width / 2
-                    e.widget.delete("all")
-                    e.widget.create_line(mid, 1, mid, 17, fill="#94a7be")
-                    if abs(value) >= .005:
-                        e.widget.create_rectangle(mid, 5, mid + value / maximum * mid, 13, fill="#ed754a" if value > 0 else "#03a08a", width=0)
-                line.bind("<Configure>", draw)
+    last_width = None
 
-    def fit(e):
-        for j, label, bar in cells:
-            width = max(90, int(e.width * widths[j] / 100) - 25)
-            if not bar and label.cget("wraplength") != width:
-                label.configure(wraplength=width)
+    def fit(event):
+        nonlocal last_width
+        if event.width == last_width or event.width < 100:
+            return
+        last_width = event.width
+        grid.delete("all")
+        edges = [round(event.width * sum(widths[:i]) / 100) for i in range(len(widths) + 1)]
+        y = 0
+        # One canvas per table. Measure the actual wrapped text before placing
+        # the next row so long workout names and explanations stay in their cells.
+        for i, row in enumerate([section.headers, *section.rows]):
+            total = row[0].startswith(("Итого", "Все занятия"))
+            bg = "#dfeaff" if not i else "#dff7f0" if total else "#f3f7fc" if i % 2 == 0 else CARD
+            background = grid.create_rectangle(0, y, event.width, y, fill=bg, outline="")
+            bottom = y
+            bar_end = None
+            for j, text in enumerate(row):
+                delta = text.endswith(" с") and text.startswith(("+", "−"))
+                tone = ("#a3401e" if text.startswith("+") else ACCENT) if delta else INK
+                bar = j == 1 and row[0] in amounts
+                left, right = edges[j] + 10, edges[j + 1] - 10
+                item = grid.create_text(right if bar else left, y + 8, anchor="ne" if bar else "nw",
+                                        text=text, width=max(1, right - left), fill=tone,
+                                        font=font(10 if i else 9, "bold" if not i or total or delta else "normal"))
+                bounds = grid.bbox(item)
+                bottom = max(bottom, bounds[3] + 8)
+                if bar:
+                    bar_end = bounds[0] - 10
+            grid.coords(background, 0, y, event.width, bottom)
+            if bar_end and bar_end > edges[1] + 30:
+                amount = amounts[row[0]]
+                half = (bar_end - edges[1] - 10) / 2
+                mid, center = bar_end - half, (y + bottom) / 2
+                grid.create_line(mid, center - 8, mid, center + 8, fill="#94a7be")
+                if abs(amount) >= .005:
+                    grid.create_rectangle(mid, center - 4, mid + amount / maximum * half, center + 4,
+                                          fill="#ed754a" if amount > 0 else "#03a08a", outline="")
+            y = bottom
+        grid.configure(height=y)
+
     grid.bind("<Configure>", fit)
 
 
@@ -278,22 +289,24 @@ SECTIONS = {
 
 def render(app, today, result):
     races, reference = race_choice(app, today)
-    report = build_report(app, today, result)
+    report = build_report(app, today, result, daily=app.training_snapshot()[2])
     if not report:
         app.label(app.body, "На этой дистанции пока нет стартов для сравнения.", 14).pack(fill="x")
         return
     controls = tk.Frame(app.body, bg=BG)
     controls.pack(fill="x", pady=(0, 12))
-    controls.columnconfigure(0, weight=3, uniform="filters")
-    controls.columnconfigure(1, weight=5, uniform="filters")
+    controls.columnconfigure(0, weight=1, uniform="filters")
+    controls.columnconfigure(1, weight=2, uniform="filters")
     for col, caption in enumerate(("Каток прогноза", "Сравнить со стартом")):
         app.label(controls, caption, 9, tone=MUTED).grid(row=0, column=col, sticky="w")
-    rink_picker(app, controls, today).grid(row=1, column=0, sticky="ew", padx=(0, 8))
+    picker = rink_picker(app, controls, today)
+    picker.grid(row=1, column=0, sticky="ew", padx=(0, 8))
     titles = [f"{date.fromisoformat(r['date']):%d.%m.%Y} · {clock_time(r['seconds'], 2)} · "
               f"{r.get('location') or '—'} · {race_kind(app.data, r) or 'тип неизвестен'}" for r in races]
     previous = choice(controls, "Blue", values=titles, state="readonly", width=16)
     previous.current(races.index(reference))
     previous.grid(row=1, column=1, sticky="ew", padx=(0, 8))
+    selection_detail(controls, [picker, previous])
 
     def compare(_):
         app.comparison_race = races[previous.current()]
@@ -311,14 +324,22 @@ def render(app, today, result):
     content = tk.Frame(app.body, bg=BG)
     content.pack(fill="both", expand=True)
     buttons = {}
+    pages = {}
 
     def switch(name):
+        if app.analysis_section in pages:
+            if name == app.analysis_section:
+                return
+            pages[app.analysis_section].pack_forget()
         app.analysis_section = name
         for title, btn in buttons.items():
             btn.configure(style="ActiveTab.TButton" if name == title else "Section.TButton")
-        for child in content.winfo_children():
-            child.destroy()
-        page = scroll_page(content)
+        if name in pages:
+            pages[name].pack(fill="both", expand=True)
+            return
+        pages[name] = tk.Frame(content, bg=BG)
+        pages[name].pack(fill="both", expand=True)
+        page = scroll_page(pages[name])
         keys = SECTIONS[name]
         if "seconds" in keys:
             show_summary(app, page, report)

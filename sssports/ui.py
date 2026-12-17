@@ -8,14 +8,14 @@ from tkinter import messagebox, ttk
 import webbrowser
 
 from . import analysis_view, diary_view, storage
-from .training import make_block, training_days
+from .training import combine, imported_activities, make_block, training_days
 from .model import clock_time, forecast
 from .venues import race_kind, target_kind
 from .sources import (GARMIN_HISTORY_DAYS, GARMIN_KEY_PAGE, ZONES, SourceError, garmin_overview,
                       sync_local_garmin, sync_skater)
 
 from .theme import (ACCENT, BG, BLUE, CARD, INK, INTENSITIES, LINE, METRICS, MUTED, NAVY, banner, configure,
-                    choice, font, logo, scroll_page, skating_art)
+                    choice, font, logo, scroll_columns, scroll_page, selection_detail, skating_art)
 
 
 class App:
@@ -54,7 +54,7 @@ class App:
         nav.pack(side="right")
         self.nav_buttons = {}
         for name in ("Прогноз", "Анализ", "Дневник", "Забеги", "Источники"):
-            button = ttk.Button(nav, text=name, command=lambda panel=name: self.show(panel))
+            button = ttk.Button(nav, text=name, width=0, command=lambda panel=name: self.show(panel))
             button.pack(side="left", padx=3)
             self.nav_buttons[name] = button
         footer = tk.Frame(root, bg=BG, padx=24, pady=5)
@@ -64,8 +64,12 @@ class App:
         self.status_label = status
         status.pack(side="left", fill="x", expand=True)
         status.bind("<Configure>", lambda e: status.configure(wraplength=max(400, e.width - 55)))
-        self.body = tk.Frame(root, bg=BG, padx=24, pady=14)
-        self.body.pack(fill="both", expand=True)
+        self.container = tk.Frame(root, bg=BG, padx=24, pady=14)
+        self.container.pack(fill="both", expand=True)
+        self.body = None
+        self._pages = {}
+        self._page_state = None
+        self._training = None
         self.show()
         root.after(100, self.poll)
         if self.data.get("garmin_linked") and self.remember_key.get():
@@ -74,9 +78,9 @@ class App:
             self.status.set("Введите ключ в «Источниках», чтобы обновить Garmin.")
             self.update_rinks()
 
-    def label(self, parent, text, size=11, *, tone=INK, bold=False, bg=BG, **kwargs):
-        return tk.Label(parent, text=text, fg=tone, bg=bg,
-                        font=font(size, "bold" if bold else "normal"), anchor="w", **kwargs)
+    def label(self, parent, text, size=11, *, tone=INK, bold=False, bg=BG, padx=1, pady=1, **kwargs):
+        return ttk.Label(parent, text=text, foreground=tone, background=bg, padding=(padx, pady),
+                         font=font(size, "bold" if bold else "normal"), anchor="w", **kwargs)
 
     def card(self, parent, **kwargs):
         return tk.Frame(parent, bg=CARD, padx=18, pady=14, highlightthickness=1, highlightbackground=LINE, **kwargs)
@@ -140,7 +144,40 @@ class App:
         elif self.open_panel != "Анализ":
             analysis_view.update_catalog(self, date.today())
 
+    def training_snapshot(self):
+        # Sync and diary edits replace these collections. The forecast, report
+        # and journal can share their derived values until either is replaced.
+        daily, notes = self.data.get("daily"), self.data.get("diary")
+        if self._training is None or self._training[0] is not daily or self._training[1] is not notes:
+            imports = imported_activities(self.data)
+            sessions = combine(imports, notes or [])
+            self._training = daily, notes, (imports, sessions, training_days(self.data, sessions=sessions))
+        return self._training[2]
+
+    def _view_state(self):
+        return (date.today(), id(self.data), id(self.data.get("skater")), self.data.get("demo"),
+                id(self.data.get("daily")), id(self.data.get("diary")),
+                self.distance.get(), self.horizon.get(), self.data.get("garmin_linked"))
+
+    def discard_hidden_pages(self):
+        for body, _, _ in self._pages.values():
+            body.destroy()
+        self._pages.clear()
+
     def show(self, panel=None):
+        # Only navigation can reuse a page. An explicit refresh (show without
+        # a panel) rebuilds the view after changes to results, weather or filters.
+        navigate = panel is not None and self._page_state == self._view_state() and bool(self.data.get("skater"))
+        if not navigate:
+            self.discard_hidden_pages()
+        if self.body is not None:
+            if navigate and self.open_panel != "Источники":
+                if self.open_panel == panel:
+                    return
+                self.body.pack_forget()
+                self._pages[self.open_panel] = self.body, self.page, self.chart
+            else:
+                self.body.destroy()
         if panel:
             self.open_panel = panel
         if self.data.get("garmin_linked") and not self.data.get("demo"):
@@ -149,10 +186,18 @@ class App:
             self.garmin_button.pack_forget()
         for name, button in self.nav_buttons.items():
             button.configure(style="Selected.TButton" if name == self.open_panel else "Nav.TButton")
-        for child in self.body.winfo_children():
-            child.destroy()
+        if self.open_panel in self._pages:
+            self.body, self.page, self.chart = self._pages.pop(self.open_panel)
+            self.body.pack(fill="both", expand=True)
+            if self.open_panel == "Анализ":
+                analysis_view.update_weather(self, date.today())
+            return
+        self.body = tk.Frame(self.container, bg=BG)
+        self.body.pack(fill="both", expand=True)
         self.chart = None
-        self.page = scroll_page(self.body) if self.open_panel in ("Прогноз", "Источники") else self.body
+        self.page = self.body
+        if self.open_panel in ("Прогноз", "Источники"):
+            self.page = scroll_page(self.body, expand=self.open_panel == "Прогноз")
         if not self.data.get("garmin_linked") and not self.data.get("demo"):
             self.onboarding("garmin")
         elif self.open_panel == "Источники":
@@ -167,6 +212,9 @@ class App:
             self.analysis()
         else:
             self.dashboard()
+        self._page_state = self._view_state()
+        if not self.data:
+            self._training = None
 
     def onboarding(self, step):
         frame = tk.Frame(self.page, bg=CARD)
@@ -524,11 +572,20 @@ class App:
         header = tk.Frame(parent, bg=BG)
         header.pack(fill="x", pady=(0, 12))
         left = tk.Frame(header, bg=BG)
-        left.pack(side="left")
+        header.columnconfigure(0, weight=1)
+        left.grid(row=0, column=0, sticky="w")
         self.label(left, title, 22, bold=True).pack(fill="x")
         self.label(left, user["name"], 10, tone=MUTED, wraplength=340, justify="left").pack(fill="x", pady=(2, 0))
         choices = tk.Frame(header, bg=BG)
-        choices.pack(side="right", anchor="s")
+        choices.grid(row=0, column=1, sticky="se")
+
+        def fit(event):
+            stacked = event.width < left.winfo_reqwidth() + choices.winfo_reqwidth() + 10
+            if int(choices.grid_info()["row"]) != int(stacked):
+                choices.grid_configure(row=int(stacked), column=0 if stacked else 1,
+                                       sticky="w" if stacked else "se", pady=(5 if stacked else 0, 0))
+
+        header.bind("<Configure>", fit)
         distances = [str(d) for d in sorted({race["distance"] for race in user["races"]})]
         if self.distance.get() not in distances:
             self.distance.set(distances[0])
@@ -557,7 +614,7 @@ class App:
         target = self.data.get("start_conditions", {}).get("rink") or (races[0].get("location", "") if races else "")
         kind = target_kind(self.data, target)
         classified = [{**race, "kind": race_kind(self.data, race)} for race in races]
-        return forecast(classified, int(self.distance.get()), training_days(self.data),
+        return forecast(classified, int(self.distance.get()), self.training_snapshot()[2],
                         today, int(self.horizon.get()), target_kind=kind)
 
     def save_start_conditions(self):
@@ -574,15 +631,17 @@ class App:
     def dashboard(self):
         self.header(self.page)
         today = date.today()
-        daily = training_days(self.data)
+        daily = self.training_snapshot()[2]
         controls = tk.Frame(self.page, bg=BG)
         controls.pack(fill="x", pady=(0, 10))
-        self.label(controls, "Каток прогноза", 10, bold=True).pack(side="left", padx=(0, 10))
+        controls.columnconfigure(1, weight=1)
+        self.label(controls, "Каток прогноза", 10, bold=True).grid(row=0, column=0, padx=(0, 10))
         picker = analysis_view.rink_picker(self, controls, today)
-        picker.pack(side="left", fill="x", expand=True)
-        self.label(controls, "Свой город — введите и нажмите Enter", 9, tone=MUTED).pack(side="left", padx=12)
+        picker.grid(row=0, column=1, sticky="ew")
+        self.label(controls, "Свой город + Enter", 9, tone=MUTED).grid(row=0, column=2, padx=12)
+        selection_detail(controls, [picker])
         ttk.Button(controls, text="Анализ и PDF  →", style="Accent.TButton",
-                   command=lambda: self.show("Анализ")).pack(side="right")
+                   command=lambda: self.show("Анализ")).grid(row=0, column=3)
         result = analysis_view.with_environment(self, today, self.race_forecast(today))
 
         if not result:
@@ -635,16 +694,18 @@ class App:
         graph.pack(side="left", fill="both", expand=True, padx=(0, 10))
         self.label(graph, "Прогноз по дням", 15, bold=True, bg=CARD).pack(fill="x")
         self.label(graph, "Голубая полоса показывает диапазон прогноза.", 10, tone=MUTED,
-                   bg=CARD).pack(fill="x", pady=(1, 0))
+                   wraplength=430, justify="left", bg=CARD).pack(fill="x", pady=(1, 0))
         note = tk.StringVar(value="Наведите на точку, чтобы увидеть время и нагрузку.")
-        ttk.Label(graph, textvariable=note, background=CARD, foreground=MUTED, font=font(9), wraplength=470).pack(
+        tk.Label(graph, textvariable=note, bg=CARD, fg=MUTED, font=font(9), height=2,
+                 anchor="w", justify="left", wraplength=465).pack(
             side="bottom", fill="x", pady=(2, 0))
         self.chart = tk.Canvas(graph, bg=CARD, highlightthickness=0, height=200, width=250)
         self.chart.pack(fill="both", expand=True, pady=(6, 0))
-        self.chart.bind("<Configure>", lambda _: self.draw_chart(result.points))
+        self.chart.bind("<Configure>", lambda e: self.draw_chart(result.points) if e.widget == self.chart else None)
         self.chart.bind("<Motion>", lambda event: self.chart_status(event, result.points, note))
-        def leave(_):
-            self.chart.delete("hover")
+        def leave(event):
+            event.widget.delete("hover")
+            event.widget.hover_index = None
             note.set("Наведите на точку, чтобы увидеть время и нагрузку.")
         self.chart.bind("<Leave>", leave)
 
@@ -721,10 +782,11 @@ class App:
     def draw_chart(self, points):
         canvas = self.chart
         canvas.delete("all")
+        canvas.hover_index = None
         width, height = canvas.winfo_width(), canvas.winfo_height()
-        if width < 130 or height < 75:
+        if width < 130 or height < 100:
             return
-        left, right, top, bottom = 78, width - 35, 18, height - 37
+        left, right, top, bottom = 78, width - 35, 34, height - 43
         lo = min(point.time - point.margin for point in points)
         hi = max(point.time + point.margin for point in points)
         xs = self.position(len(points))
@@ -732,7 +794,7 @@ class App:
         def y(seconds):
             return bottom - (seconds - lo) / (hi - lo) * (bottom - top)
 
-        for fraction in (0, 0.25, 0.5, 0.75, 1):
+        for fraction in ((0, 0.25, 0.5, 0.75, 1) if bottom - top >= 106 else (0, 0.5, 1)):
             value = lo + (hi - lo) * fraction
             canvas.create_line(left, y(value), right, y(value), fill=LINE)
             canvas.create_text(left - 9, y(value), anchor="e", text=clock_time(value), fill=MUTED, font=font(9))
@@ -744,6 +806,7 @@ class App:
         else:
             point = points[0]
             canvas.create_rectangle(xs[0] - 13, y(hi), xs[0] + 13, y(lo), fill="#e1edff", outline="")
+        last_date = -100
         for index, (x, point) in enumerate(zip(xs, points)):
             v = y(point.time)
             if index == len(points) - 1:
@@ -754,12 +817,18 @@ class App:
             if index in (0, len(points)-1) and height >= 130:
                 canvas.create_text(x, v-22, text=clock_time(point.time, 2), fill=INK, font=font(9, "bold"),
                                    anchor="w" if index == 0 else "e")
-            if len(xs) <= 5 or width >= 480 or index in (0, len(points) - 1) or index % 2 == 0:
-                canvas.create_text(x, bottom + 16, text=point.day.strftime("%d.%m"), fill=MUTED, font=font(9))
+            if index in (0, len(xs) - 1) or (x - last_date >= 56 and xs[-1] - x >= 56):
+                canvas.create_text(x, bottom + 24, text=point.day.strftime("%d.%m"), fill=MUTED, font=font(9))
+                last_date = x
 
     def chart_status(self, event, points, note):
+        if event.widget != self.chart:
+            return
         xs = self.position(len(points))
         index = min(range(len(points)), key=lambda i: abs(xs[i] - event.x))
+        if getattr(self.chart, "hover_index", None) == index:
+            return
+        self.chart.hover_index = index
         point = points[index]
         self.chart.delete("hover")
         self.chart.create_line(xs[index], 8, xs[index], self.chart.winfo_height()-36,
@@ -787,8 +856,9 @@ class App:
             table.insert("", "end", tags=("best" if race["seconds"] == best else "stripe" if index % 2 else "",),
                          values=(day.strftime("%d.%m.%Y"), clock_time(race["seconds"], 2), race["location"],
                                  race_kind(self.data, race) or "Неизвестен"))
-        table.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
+        table.pack(fill="both", expand=True)
+        scroll_columns(table, "track", (race["location"] for race in races), bold=True)
 
 
 def main():

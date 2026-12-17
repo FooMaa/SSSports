@@ -176,3 +176,98 @@ class DesktopSyncTests(unittest.TestCase):
         self.assertEqual(editor.kind.get(), "Ускорения")
         editor.win.destroy()
         self.assertFalse(self.callbacks)
+
+    def test_navigation_reuses_views_until_inputs_change(self):
+        app = self.app
+        with patch.object(ui, "imported_activities", wraps=ui.imported_activities) as imports:
+            app.demo()
+            app.root.update()
+            chart = app.chart
+            app.show("Анализ")
+            app.root.update()
+            report = app.body
+            app.show("Дневник")
+            app.show("Прогноз")
+            app.root.update()
+            self.assertIs(app.chart, chart)
+            app.show("Анализ")
+            self.assertIs(app.body, report)
+            self.assertEqual(imports.call_count, 1)
+            app.horizon.set("2")
+            app.show()
+            app.root.update()
+            self.assertFalse(chart.winfo_exists())
+            self.assertFalse(report.winfo_exists())
+            self.assertEqual(imports.call_count, 1)
+            before = app.training_snapshot()[2]
+            app.data["daily"] = dict(app.data["daily"])
+            app.show("Прогноз")
+            self.assertIsNot(app.training_snapshot()[2], before)
+            self.assertEqual(imports.call_count, 2)
+            app.data["diary"] = []
+            app.show("Дневник")
+            self.assertEqual(imports.call_count, 3)
+            app.show("Источники")
+            sources = app.body
+            app.show("Прогноз")
+            self.assertFalse(sources.winfo_exists())
+            app.root.update()
+        self.assertFalse(self.callbacks)
+
+    def test_chart_labels_fit_and_do_not_overlap(self):
+        app = self.app
+        app.demo()
+        for race in app.data["skater"]["races"]:
+            race.update(distance=10000, seconds=830 + race["seconds"] / 250)
+        app.distance.set("10000")
+        for horizon in ("0", "7"):
+            app.horizon.set(horizon)
+            app.show()
+            for size in ("960x650", "1410x960"):
+                app.root.geometry(size)
+                app.root.update()
+                chart = app.chart
+                bounds = [chart.bbox(item) for item in chart.find_all() if chart.type(item) == "text"]
+                self.assertGreaterEqual(len(bounds), 5)
+                for i, (x, y, right, bottom) in enumerate(bounds):
+                    self.assertGreaterEqual(min(x, y), 0)
+                    self.assertLessEqual(right, chart.winfo_width())
+                    self.assertLessEqual(bottom, chart.winfo_height())
+                    for x2, y2, right2, bottom2 in bounds[:i]:
+                        self.assertTrue(right <= x2 or right2 <= x or bottom <= y2 or bottom2 <= y)
+        self.assertFalse(self.callbacks)
+
+    def test_analysis_scroll_and_wrapped_table_rows(self):
+        app = self.app
+        app.demo()
+        app.root.geometry("960x650")
+        app.analysis_section = "Тренировки"
+        app.show("Анализ")
+        app.root.update()
+
+        def descendants(parent):
+            for child in parent.winfo_children():
+                yield child
+                yield from descendants(child)
+
+        def tab(name):
+            return next(w for w in descendants(app.body)
+                        if isinstance(w, ui.ttk.Button) and w.cget("text") == name)
+
+        canvases = [w for w in descendants(app.body) if isinstance(w, tk.Canvas)]
+        scroll = next(w for w in canvases if hasattr(w, "_scroll_canvas"))
+        tables = [w for w in canvases if w is not scroll]
+        self.assertTrue(tables)
+        for table in tables:
+            self.assertLessEqual(table.bbox("all")[3], table.winfo_height() + 1)
+        tables[0].event_generate("<MouseWheel>", delta=-120)
+        app.root.update()
+        position = scroll.yview()
+        self.assertGreater(position[0], 0)
+        tab("Garmin").invoke()
+        app.root.update()
+        tab("Тренировки").invoke()
+        app.root.update()
+        self.assertTrue(scroll.winfo_ismapped())
+        self.assertEqual(scroll.yview(), position)
+        self.assertFalse(self.callbacks)

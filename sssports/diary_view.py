@@ -5,8 +5,8 @@ from tkinter import messagebox, ttk
 from uuid import uuid4
 
 from . import storage
-from .theme import CORAL, GOLD, INK, LILAC, MINT, SKY, choice
-from .training import (BLOCKS, SPORTS, block_text, combine, describe, imported_activities, make_block,
+from .theme import CORAL, GOLD, INK, LILAC, MINT, SKY, choice, scroll_columns
+from .training import (BLOCKS, SPORTS, block_text, combine, describe, make_block,
                        numeric, pulse, validate_entry)
 
 
@@ -27,9 +27,8 @@ def render(app, *, bg, card, muted, accent, font):
     header = tk.Frame(app.body, bg=bg)
     header.pack(fill="x", pady=(0, 10))
     app.label(header, "Дневник тренировок", 23, bold=True).pack(side="left")
-    imports = imported_activities(app.data)
+    imports, sessions, _ = app.training_snapshot()
     notes = app.data.get("diary", [])
-    sessions = combine(imports, notes)
     period = choice(header, "Violet", state="readonly", width=11, values=("7 дней", "30 дней", "90 дней", "Всё время"))
     sport = choice(header, "Teal", state="readonly", width=16, values=("Все виды", *SPORTS))
     period.set(getattr(app, "diary_period", "Всё время"))
@@ -79,15 +78,27 @@ def render(app, *, bg, card, muted, accent, font):
     frame = tk.Frame(app.body, bg=card)
     frame.pack(fill="both", expand=True)
     table = ttk.Treeview(frame, show="headings", selectmode="browse",
-                         columns=("day", "kind", "minutes", "hr", "load", "source"))
+                         columns=("day", "kind", "minutes", "hr", "load", "source", "name"))
     scroll = ttk.Scrollbar(frame, command=table.yview)
     table.configure(yscrollcommand=scroll.set)
     scroll.pack(side="right", fill="y")
     table.pack(fill="both", expand=True)
-    for col, title, size in zip(table["columns"], ("Дата и время", "Тренировка", "Мин", "ЧСС ср. / макс.", "Нагрузка", "Источник"),
-                                (155, 175, 55, 188, 90, 142)):
+    titles = ("Дата и время", "Вид спорта", "Мин", "ЧСС ср. / макс.", "Нагрузка", "Источник", "Название")
+    sizes = (170, 152, 62, 235, 100, 173, 160)
+    for col, title, size in zip(table["columns"], titles, sizes):
         table.heading(col, text=title, anchor="w")
-        table.column(col, width=size, stretch=col in ("kind", "hr", "source"))
+        table.column(col, width=size, minwidth=size, stretch=col == "name")
+    scroll_columns(table, "name", (s["name"] for s in sessions if s.get("name")))
+
+    def fit_columns(event):
+        # The detail pane always includes the full name, even on small screens.
+        columns = table["columns"]
+        visible = columns if event.width >= sum(sizes) else columns[:-1]
+        if tuple(table["displaycolumns"]) != visible:
+            table.configure(displaycolumns=visible)
+
+    table.bind("<Configure>", fit_columns)
+    table.column("source", stretch=True)
     table.tag_configure("stripe", background="#f3f7fc")
     shown = []
 
@@ -139,9 +150,9 @@ def render(app, *, bg, card, muted, accent, font):
         table.delete(*table.get_children())
         for i, s in enumerate(shown):
             when = date.fromisoformat(s["date"]).strftime("%d.%m.%Y") + "  " + s["time"]
-            name = s["sport"] + (" · " + s["name"] if s.get("name") else "")
-            table.insert("", "end", iid=str(i), tags=("stripe",) if i % 2 else (), values=(when, name, f'{s["minutes"]:.1f}', pulse(s),
-                                                       f'{s["load"]:.1f}', s["origin"]))
+            values = (when, s["sport"], f'{s["minutes"]:.1f}', pulse(s),
+                      f'{s["load"]:.1f}', s["origin"], s.get("name") or "—")
+            table.insert("", "end", iid=str(i), tags=("stripe",) if i % 2 else (), values=values)
         counted = [s for s in shown if not s.get("pending")]
         totals = (str(len(counted)), f'{sum(s["minutes"] for s in counted)/60:.1f} ч',
                   str(sum(s["laps"] for s in counted)), f'{sum(s["volume"] for s in counted):g} кг',
@@ -162,7 +173,7 @@ def render(app, *, bg, card, muted, accent, font):
 class Editor:
     def __init__(self, app, note, session, card, muted, font):
         self.app, self.note = app, note
-        self.imports = imported_activities(app.data)
+        self.imports = app.training_snapshot()[0]
         self.blocks = list(note.get("blocks", []))
         self.edit_index = None
         self.card, self.muted, self.font = card, muted, font
@@ -365,7 +376,7 @@ class Editor:
             self.error.configure(text="К этому занятию уже есть запись в дневнике.")
             return
         notes.append(entry)
-        result = next(s for s in combine(imported_activities(self.app.data), notes) if s.get("note") == entry["id"])
+        result = next(s for s in combine(self.app.training_snapshot()[0], notes) if s.get("note") == entry["id"])
         if result["origin"] == "Уточните связь":
             self.error.configure(text="Совпадает с несколькими занятиями. Выберите Garmin или отдельную запись.")
             return

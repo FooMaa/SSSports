@@ -42,6 +42,8 @@ def font(size, weight="normal"):
 
 
 def configure(root):
+    for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        root.bind(event, _scroll_under_pointer, add="+")
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure(".", font=font(10), foreground=INK)
@@ -98,8 +100,10 @@ def configure_choices(root, style):
         return icon
 
     def field(fill, outline, weight=1):
-        return picture((22, 22), lambda draw: draw.rounded_rectangle(
-            (0, 0, 87, 87), 33, fill=fill, outline=outline, width=weight * 4))
+        # Tk tiles the centre between the 10px borders on every repaint.
+        # A wide tile keeps a full-width picker down to a handful of copies.
+        return picture((80, 36), lambda draw: draw.rounded_rectangle(
+            (0, 0, 80 * 4 - 1, 36 * 4 - 1), 33, fill=fill, outline=outline, width=weight * 4))
 
     def arrow(fill, opened=False):
         def paint(draw):
@@ -118,7 +122,7 @@ def configure_choices(root, style):
         focus = field(tint, accent, 2)
         style.element_create(edge, "image", field(tint, border),
                              ("disabled", disabled_field), ("pressed", focus), ("focus", focus),
-                             ("active", field(tint, accent)), border=10, padding=0, sticky="nsew")
+                             ("active", field(tint, accent)), border=10, width=22, height=22, padding=0, sticky="nsew")
         style.element_create(button, "image", arrow(accent), ("disabled", disabled_arrow),
                              ("pressed", arrow(text, True)), ("active", arrow(text)))
         style.layout(name, [(edge, {"sticky": "nsew", "children": [
@@ -155,6 +159,48 @@ def choice(parent, color, **options):
     for key, value in (("background", tint), ("foreground", text), ("selectBackground", accent)):
         parent.option_add(f"*{name}*Listbox.{key}", value)
     return ttk.Combobox(parent, name=name, style=prefix + color + ".TCombobox", **options)
+
+
+def selection_detail(parent, boxes):
+    """Show the full selected values below controls that cannot fit them."""
+    label = tk.Label(parent, bg=BG, fg=MUTED, font=font(9), anchor="w", justify="left")
+    widths = [(box, box.tk.call("font", "measure", box.cget("font"), box.get())) for box in boxes]
+
+    def fit(_):
+        overflow = [box.get() for box, width in widths if width + 50 > box.winfo_width()]
+        if overflow:
+            label.configure(text="\n".join(overflow), wraplength=max(200, parent.winfo_width() - 10))
+            label.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(3, 0))
+        else:
+            label.grid_remove()
+
+    for box in boxes:
+        box.bind("<Configure>", fit, add="+")
+
+
+def scroll_columns(table, column, values, *, bold=False):
+    """Keep long names readable without stealing space from other columns."""
+    # Measure each distinct name once using the same font as the rows.
+    probe = tk.Canvas(table)
+    item = probe.create_text(0, 0, font=font(10, "bold" if bold else "normal"))
+    width = table.column(column, "width")
+    for value in set(values):
+        probe.itemconfigure(item, text=value)
+        left, _, right, _ = probe.bbox(item)
+        width = max(width, right - left + 14)
+    probe.destroy()
+    table.column(column, minwidth=width, width=width)
+    bar = ttk.Scrollbar(table.master, orient="horizontal", command=table.xview)
+
+    def update(first, last):
+        if float(first) > 0 or float(last) < 1:
+            if not bar.winfo_manager():
+                bar.pack(side="bottom", fill="x", before=table)
+            bar.set(first, last)
+        elif bar.winfo_manager():
+            bar.pack_forget()
+
+    table.configure(xscrollcommand=update)
 
 
 def logo(parent):
@@ -242,42 +288,42 @@ def banner(parent, items, *, height=152):
     return canvas
 
 
-def scroll_page(parent):
-    """Give shorter screens a scrollable page while letting charts fill tall windows."""
+def _scroll_under_pointer(event):
+    widget = event.widget
+    while isinstance(widget, tk.Widget):
+        if isinstance(widget, (ttk.Combobox, ttk.Treeview, tk.Text, tk.Listbox)):
+            return
+        if hasattr(widget, "_scroll_canvas"):
+            widget._scroll_canvas.yview_scroll(-2 if event.num == 4 or event.delta > 0 else 2, "units")
+            return
+        widget = widget.master
+
+
+def scroll_page(parent, *, expand=False):
+    """Let the content request its height, with a viewport minimum for tall screens."""
     canvas = tk.Canvas(parent, bg=BG, highlightthickness=0, yscrollincrement=24)
     scroll = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
     canvas.configure(yscrollcommand=scroll.set)
     canvas.pack(side="left", fill="both", expand=True)
     layout = tk.Frame(canvas, bg=BG)
+    canvas._scroll_canvas = canvas
     window = canvas.create_window((0, 0), window=layout, anchor="nw")
+    shape = None
 
     def fit(_):
-        height = max(layout.winfo_reqheight(), canvas.winfo_height())
-        if height > canvas.winfo_height() and not scroll.winfo_manager():
-            scroll.pack(side="right", fill="y")
-        elif height <= canvas.winfo_height() and scroll.winfo_manager():
+        nonlocal shape
+        width, viewport, requested = canvas.winfo_width(), canvas.winfo_height(), layout.winfo_reqheight()
+        # Moving the embedded window while scrolling also emits Configure.
+        if shape == (width, viewport, requested):
+            return
+        shape = width, viewport, requested
+        if requested > viewport and not scroll.winfo_manager():
+            scroll.pack(side="right", fill="y", before=canvas)
+        elif requested <= viewport and scroll.winfo_manager():
             scroll.pack_forget()
-        canvas.itemconfigure(window, width=canvas.winfo_width(),
-                             height=0 if height > canvas.winfo_height() else height)
-        canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), height))
-
-    def wheel(event):
-        canvas.yview_scroll(-2 if event.num == 4 or event.delta > 0 else 2, "units")
-
-    def bind(widget):
-        if not isinstance(widget, ttk.Combobox):
-            for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-                widget.bind(event, wheel, add="+")
-        for child in widget.winfo_children():
-            bind(child)
+        canvas.itemconfigure(window, width=width, height=viewport if expand and requested <= viewport else 0)
+        canvas.configure(scrollregion=(0, 0, width, max(requested, viewport)))
 
     canvas.bind("<Configure>", fit)
     layout.bind("<Configure>", fit)
-    def ready():
-        bind(canvas)
-        for child in layout.winfo_children():
-            child.bind("<Configure>", fit, add="+")
-        fit(None)
-
-    canvas.after_idle(ready)
     return layout

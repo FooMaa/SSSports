@@ -255,9 +255,11 @@ def imported_activities(data):
     return result
 
 
-def training_days(data):
+def training_days(data, *, sessions=None):
+    if sessions is None:
+        sessions = combine(imported_activities(data), data.get("diary", []))
     daily = {day: dict(row) for day, row in data.get("daily", {}).items()}
-    for s in combine(imported_activities(data), data.get("diary", [])):
+    for s in sessions:
         if s.get("pending"):
             continue
         day = daily.setdefault(s["date"], {})
