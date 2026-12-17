@@ -1,5 +1,6 @@
 """Desktop palette, typography and native canvas artwork."""
 from io import BytesIO
+from pathlib import Path
 import sys
 import tkinter as tk
 from tkinter import ttk
@@ -59,12 +60,10 @@ def configure(root):
     style.configure("TEntry", padding=6, fieldbackground=CARD, bordercolor="#bfcede",
                     lightcolor=CARD, darkcolor=CARD, background=CARD)
     style.map("TEntry", bordercolor=[("focus", ACCENT)])
-    configure_choices(root, style)
+    configure_controls(root, style)
     style.configure("Section.TButton", background=CARD, foreground=MUTED, padding=(10, 9), font=font(10, "bold"))
     style.configure("ActiveTab.TButton", background=ACCENT, foreground=CARD, padding=(10, 9), font=font(10, "bold"))
     style.map("ActiveTab.TButton", background=[("active", "#005550")])
-    style.configure("TCheckbutton", background=CARD, font=font(10))
-    style.map("TCheckbutton", background=[("active", CARD)])
     style.configure("Status.TLabel", background=BG, foreground=MUTED, font=font(9))
     style.configure("Treeview", background=CARD, fieldbackground=CARD, rowheight=37, borderwidth=0)
     style.map("Treeview", background=[("selected", "#c9f4ed")], foreground=[("selected", "#004e48")])
@@ -82,23 +81,71 @@ CHOICES = {
 }
 
 
-def configure_choices(root, style):
-    """Style native comboboxes without replacing their keyboard or editing behavior."""
-    # Ttk keeps Tcl image names only. Keep the corresponding objects with this root.
-    if hasattr(root, "_choice_images"):
+def _photo(root, image, size):
+    png = BytesIO()
+    image.resize(size, Image.Resampling.LANCZOS).save(png, format="PNG")
+    return tk.PhotoImage(master=root, data=png.getvalue())
+
+
+def configure_controls(root, style):
+    # Ttk stores only Tcl image names. Keep the objects alive with this root.
+    if hasattr(root, "_control_images"):
         return
-    root._choice_images = []
+    root._control_images = []
+    with Image.open(Path(__file__).resolve().parents[1] / "packaging" / "SSSports.png") as icon:
+        root._app_icons = {n: _photo(root, icon, (n, n)) for n in (256, 16, 24, 32, 48, 64)}
+    # The macOS application bundle supplies its own high-resolution Dock icon.
+    if sys.platform != "darwin" or not getattr(sys, "frozen", False):
+        root.iconphoto(True, *root._app_icons.values())
 
     def picture(size, paint):
-        scale = 4
-        image = Image.new("RGBA", tuple(scale * n for n in size))
+        image = Image.new("RGBA", tuple(4 * n for n in size))
         paint(ImageDraw.Draw(image))
-        png = BytesIO()
-        image.resize(size, Image.Resampling.LANCZOS).save(png, format="PNG")
-        icon = tk.PhotoImage(master=root, data=png.getvalue())
-        root._choice_images.append(icon)
+        icon = _photo(root, image, size)
+        root._control_images.append(icon)
         return icon
 
+    configure_switch(style, picture)
+    configure_choices(root, style, picture)
+
+
+def configure_switch(style, picture):
+    """Use a native checkbutton so keyboard, focus and variable bindings still work."""
+    def switch(on, *, active=False, focus=False, disabled=False):
+        track = ("#005f58" if active else "#008578") if on else ("#526985" if active else "#70849e")
+        if disabled:
+            track = "#a9b8cb"
+
+        def paint(draw):
+            if focus:
+                draw.rounded_rectangle((1, 1, 238, 142), 71, outline=BLUE, width=7)
+            draw.rounded_rectangle((16, 16, 223, 127), 56, fill=track)
+            x = 168 if on else 72
+            draw.ellipse((x - 43, 29, x + 43, 115), fill=CARD)
+            if on:
+                draw.line([(x - 21, 71), (x - 5, 87), (x + 23, 57)], fill=track, width=10, joint="curve")
+
+        return picture((60, 36), paint)
+
+    style.element_create("Switch.indicator", "image", switch(False),
+                         ("disabled", "selected", switch(True, disabled=True)),
+                         ("disabled", switch(False, disabled=True)),
+                         ("focus", "selected", switch(True, focus=True)),
+                         ("focus", switch(False, focus=True)),
+                         ("active", "selected", switch(True, active=True)),
+                         ("active", switch(False, active=True)), ("selected", switch(True)))
+    style.layout("Switch.TCheckbutton", [
+        ("Switch.indicator", {"side": "left", "sticky": ""}),
+        ("Checkbutton.padding", {"side": "left", "children": [
+            ("Checkbutton.label", {"sticky": "w"})]})])
+    style.configure("Switch.TCheckbutton", background=CARD, foreground=INK,
+                    font=font(10, "bold"), padding=(8, 0, 0, 0))
+    style.map("Switch.TCheckbutton", background=[("active", CARD)],
+              foreground=[("disabled", MUTED), ("active", ACCENT)])
+
+
+def configure_choices(root, style, picture):
+    """Style native comboboxes without replacing their keyboard or editing behavior."""
     def field(fill, outline, weight=1):
         # Tk tiles the centre between the 10px borders on every repaint.
         # A wide tile keeps a full-width picker down to a handful of copies.
@@ -204,9 +251,7 @@ def scroll_columns(table, column, values, *, bold=False):
 
 
 def logo(parent):
-    mark = tk.Canvas(parent, width=47, height=38, bg=NAVY, highlightthickness=0)
-    for x, y, color in [(0, 15, "#619aff"), (11, 9, "#2cc0e3"), (22, 3, MINT)]:
-        mark.create_polygon(x, 33, x+9, 33, x+9+(33-y)*.49, y, x+(33-y)*.49, y, fill=color)
+    mark = tk.Label(parent, image=parent.winfo_toplevel()._app_icons[48], bg=NAVY, borderwidth=0)
     mark.pack(side="left", padx=(0, 8))
 
 

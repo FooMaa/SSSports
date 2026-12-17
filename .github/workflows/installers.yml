@@ -55,7 +55,7 @@ jobs:
 
       - name: Bundle desktop application
         if: runner.os != 'macOS'
-        run: python -m PyInstaller --clean --noconfirm --onefile --windowed --icon packaging/SSSports.ico --name SSSports --collect-submodules keyring.backends --add-data "sssports/fonts:sssports/fonts" main.py
+        run: python -m PyInstaller --clean --noconfirm --onefile --windowed --icon packaging/SSSports.ico --name SSSports --collect-submodules keyring.backends --add-data "sssports/fonts:sssports/fonts" --add-data "packaging/SSSports.png:packaging" main.py
 
       - name: Package Linux installer
         if: runner.os == 'Linux'

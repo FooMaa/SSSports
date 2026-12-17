@@ -271,3 +271,50 @@ class DesktopSyncTests(unittest.TestCase):
         self.assertTrue(scroll.winfo_ismapped())
         self.assertEqual(scroll.yview(), position)
         self.assertFalse(self.callbacks)
+
+    def test_key_switch_tracks_storage_and_preserves_focus_target(self):
+        app = self.app
+        app.root.geometry("960x650")
+
+        def find_switch(parent):
+            for child in parent.winfo_children():
+                if isinstance(child, ui.ttk.Checkbutton):
+                    return child
+                found = find_switch(child)
+                if found is not None:
+                    return found
+
+        app.root.update()
+        switch = find_switch(app.body)
+        self.assertEqual(switch.cget("style"), "Switch.TCheckbutton")
+        self.assertTrue(switch.instate(["selected"]))
+        self.assertGreaterEqual(switch.winfo_width(), switch.winfo_reqwidth())
+        switch.invoke()
+        self.assertFalse(app.remember_key.get())
+        app.key = "session-key"
+        app.data = {"garmin_linked": True, "remember_key": False}
+        app.show("Источники")
+        app.root.update()
+        switch = find_switch(app.body)
+        hint = next(w for w in switch.master.winfo_children() if isinstance(w, ui.ttk.Label))
+        self.assertIn("до выхода", hint.cget("text"))
+        with patch.object(ui.storage, "write_key", side_effect=[False, True]) as write, \
+                patch.object(ui.storage, "delete_key", return_value=True) as delete:
+            switch.invoke()
+            self.assertTrue(switch.instate(["!selected"]))
+            self.assertFalse(app.key_saved)
+            switch.invoke()
+            self.assertEqual(write.call_count, 2)
+            self.assertTrue(switch.instate(["selected"]))
+            self.assertIn("сохранён", hint.cget("text"))
+            app.busy = True
+            switch.invoke()
+            self.assertTrue(switch.instate(["selected"]))
+            delete.assert_not_called()
+            app.busy = False
+            switch.invoke()
+            delete.assert_called_once()
+            self.assertTrue(switch.winfo_exists())
+            self.assertFalse(app.key_saved)
+            self.assertIn("до выхода", hint.cget("text"))
+        self.assertFalse(self.callbacks)

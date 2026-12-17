@@ -218,7 +218,7 @@ class App:
 
     def onboarding(self, step):
         frame = tk.Frame(self.page, bg=CARD)
-        frame.pack(fill="x", pady=(45, 0), padx=24)
+        frame.pack(fill="x", pady=(20, 0), padx=24)
         art = tk.Canvas(frame, width=290, bg="#112e55", highlightthickness=0)
         art.pack(side="left", fill="y")
         art.create_text(24, 38, anchor="w", text="SSSports", fill="white", font=font(21, "bold"))
@@ -280,15 +280,34 @@ class App:
         self.data["remember_key"] = remember
         storage.save(self.data)
         self.status.set("Ключ сохранён." if remember else "Сохранённый ключ удалён. До выхода он доступен в приложении.")
-        self.show()
 
     def key_controls(self, parent):
         tools = tk.Frame(parent, bg=CARD)
-        tools.pack(fill="x", pady=(0, 10))
-        ttk.Checkbutton(tools, text="Запомнить ключ на этом компьютере", variable=self.remember_key,
-                        command=self.toggle_key).pack(side="left")
+        tools.pack(fill="x", pady=(6, 12))
+        hint = self.label(tools, "", 9, bg=CARD, tone=MUTED, wraplength=410, justify="left")
+
+        def describe_storage():
+            if self.key_saved:
+                text = "Ключ сохранён в системном хранилище."
+            elif self.remember_key.get():
+                text = ("Сохранённый ключ пока недоступен." if self.data.get("garmin_linked")
+                        else "Ключ сохранится в системном хранилище.")
+            else:
+                text = "Ключ останется в памяти до выхода из приложения."
+            hint.configure(text=text)
+
+        def change():
+            self.toggle_key()
+            describe_storage()
+
+        switch = ttk.Checkbutton(tools, text="Запомнить ключ на этом компьютере", variable=self.remember_key,
+                                 command=change, style="Switch.TCheckbutton", cursor="hand2", takefocus=True)
+        switch.grid(row=0, column=0, sticky="w")
+        hint.grid(row=1, column=0, sticky="w", columnspan=2, padx=(65, 0))
+        describe_storage()
         if self.key:
-            ttk.Button(tools, text="Скопировать ключ", command=self.copy_key).pack(side="left", padx=12)
+            ttk.Button(tools, text="Скопировать ключ", command=self.copy_key).grid(
+                row=0, column=1, sticky="w", padx=20)
 
     def garmin_form(self, parent):
         prompt = ("Ключ уже подключён. Для замены вставьте новый Personal API Key."
@@ -473,11 +492,6 @@ class App:
             self.label(health, "Последняя загрузка данных · " + stamp,
                        10, bg=CARD, tone=MUTED).pack(fill="x", pady=(3, 10))
         if not self.data.get("demo"):
-            key_status = ("Ключ сохранён в системном хранилище этого компьютера." if self.key_saved
-                          else "Ключ доступен до закрытия приложения." if self.key
-                          else "Сохранённый ключ пока недоступен." if self.remember_key.get()
-                          else "Ключ не сохранён. Для обновления введите его снова.")
-            self.label(health, key_status, 10, bg=CARD, tone=ACCENT if self.key_saved else MUTED).pack(fill="x")
             self.key_controls(health)
             if self.garmin_error:
                 self.label(health, self.garmin_error, 10, tone="#aa4426", bg=CARD,
@@ -862,7 +876,7 @@ class App:
 
 
 def main():
-    root = tk.Tk()
+    root = tk.Tk(className="sssports")
     if sys.argv[1:] == ["--smoke-test"]:
         errors = []
         root.report_callback_exception = lambda kind, error, tb: errors.append(error)

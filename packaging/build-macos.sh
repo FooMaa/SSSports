@@ -21,7 +21,7 @@ mkdir "$work/content" "$work/mount" "$work/Applications"
 python packaging/universal_pdf.py "$work"
 PYTHONPATH="$work/universal${PYTHONPATH:+:$PYTHONPATH}" python -m PyInstaller --clean --noconfirm --onedir --windowed --icon packaging/SSSports.icns --name SSSports \
     --osx-bundle-identifier com.github.foomaa.sssports --target-arch universal2 \
-    --collect-submodules keyring.backends --add-data "sssports/fonts:sssports/fonts" main.py
+    --collect-submodules keyring.backends --add-data "sssports/fonts:sssports/fonts" --add-data "packaging/SSSports.png:packaging" main.py
 ditto dist/SSSports.app "$work/content/SSSports.app"
 ln -s /Applications "$work/content/Applications"
 hdiutil create -ov -format UDZO -volname SSSports -srcfolder "$work/content" "$image"

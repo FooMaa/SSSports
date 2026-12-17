@@ -177,7 +177,7 @@ class Editor:
         self.blocks = list(note.get("blocks", []))
         self.edit_index = None
         self.card, self.muted, self.font = card, muted, font
-        win = self.win = tk.Toplevel(app.root, bg=card, padx=18, pady=12)
+        win = self.win = tk.Toplevel(app.root, class_=app.root.winfo_class(), bg=card, padx=18, pady=12)
         win.title("Запись тренировки")
         win.transient(app.root)
         win.grab_set()

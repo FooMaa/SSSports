@@ -35,6 +35,7 @@ cat > "$tmp_entry" <<DESKTOP
 Type=Application
 Name=SSSports
 Icon=sssports
+StartupWMClass=Sssports
 Comment=Прогноз результата в конькобежном спорте
 Exec="$desktop_exec"
 Terminal=false

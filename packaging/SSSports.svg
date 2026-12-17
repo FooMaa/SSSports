@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>SSSports</title>
+  <defs>
+    <linearGradient id="rink" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#2561d7"/>
+      <stop offset=".54" stop-color="#123983"/>
+      <stop offset="1" stop-color="#091b48"/>
+    </linearGradient>
+    <linearGradient id="suit" x1=".1" y1="1" x2=".8" y2=".1">
+      <stop stop-color="#2697ff"/>
+      <stop offset=".48" stop-color="#18e0db"/>
+      <stop offset="1" stop-color="#88ffdb"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="1" x2=".85" y2="0">
+      <stop stop-color="#92dfff"/>
+      <stop offset=".6" stop-color="#f6fcff"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="5" width="246" height="246" rx="56" fill="url(#rink)"/>
+  <!-- The trailing arm and skate follow the same sweep as the racing line. -->
+  <path fill="#669fff" d="M33 97 99 64Q117 55 151 70L127 78Q115 75 102 80Z"/>
+  <path fill="#36bdff" d="M22 169 72 135 88 114 115 131 77 158Q67 165 22 169Z"/>
+  <!-- Crouched torso, leading arm and glove. -->
+  <path fill="url(#ice)" d="M68 123Q67 105 99 93L144 77Q161 71 174 89L195 119 229 111Q222 128 198 136Q187 140 178 132L151 108 115 122Z"/>
+  <!-- Bent leg, boot and long blade. -->
+  <path fill="url(#suit)" d="M68 123Q74 104 107 108L157 121Q178 127 164 144L126 179 158 187Q166 189 163 195H95Q89 188 101 176L130 142 86 137Q72 136 68 123Z"/>
+  <path fill="url(#ice)" d="M37 205 98 202 100 193H112V201H144V193H156L158 201H186Q183 212 166 212H90Z"/>
+  <!-- Helmet and visor. -->
+  <path fill="#fff" d="M173 73Q175 49 197 48Q217 47 222 67L207 70 197 77Z"/>
+  <path fill="#60ffdf" d="M181 80 198 83 209 76 220 74Q217 95 201 98Q191 99 181 80Z"/>
+</svg>

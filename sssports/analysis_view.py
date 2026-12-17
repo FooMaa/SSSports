@@ -115,7 +115,7 @@ def rink_picker(app, parent, today):
 
 def rink_options(app, today):
     reference, rink, past_city, past_day, target_options, past_options = scenario(app, today)
-    dialog = tk.Toplevel(app.root, background=CARD, padx=24, pady=20)
+    dialog = tk.Toplevel(app.root, class_=app.root.winfo_class(), background=CARD, padx=24, pady=20)
     dialog.transient(app.root)
     dialog.title("Параметры катков")
     dialog.grab_set()
