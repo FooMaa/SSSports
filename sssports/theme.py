@@ -69,8 +69,6 @@ def configure(root):
     style.map("Treeview", background=[("selected", "#c9f4ed")], foreground=[("selected", "#004e48")])
     style.configure("Treeview.Heading", font=font(9, "bold"), background="#dce8fd",
                     padding=(5, 9), relief="flat")
-    style.configure("Vertical.TScrollbar", background="#c6d6e6", troughcolor=BG, borderwidth=0,
-                    arrowcolor=MUTED, arrowsize=13)
 
 
 # Accent, text, field, border. The same choice keeps its color across pages.
@@ -107,6 +105,34 @@ def configure_controls(root, style):
 
     configure_switch(style, picture)
     configure_choices(root, style, picture)
+    configure_scrollbars(style, picture)
+
+
+def configure_scrollbars(style, picture):
+    """Keep Tk's native drag and page bindings, with a wider hit area than the thumb."""
+    style.element_create("Flat.trough", "from", "default", "trough")
+    for axis in ("Vertical", "Horizontal"):
+        vertical = axis == "Vertical"
+        size = (16, 32) if vertical else (32, 16)
+        border = (0, 8, 0, 8) if vertical else (8, 0, 8, 0)
+
+        def thumb(color, inset):
+            def paint(draw):
+                x, y = (inset, 2) if vertical else (2, inset)
+                bounds = (4 * x, 4 * y, 4 * (size[0] - x) - 1, 4 * (size[1] - y) - 1)
+                draw.rounded_rectangle(bounds, radius=4 * (8 - inset), fill=color)
+            return picture(size, paint)
+
+        name = f"{axis}.TScrollbar"
+        element = f"Slim.{axis}.thumb"
+        style.element_create(element, "image", thumb("#8ca2bc", 4),
+                             ("disabled", picture(size, lambda draw: None)),
+                             ("pressed", thumb("#365f97", 3)),
+                             ("active", thumb("#597da8", 3)), border=border, sticky="nsew")
+        style.layout(name, [("Flat.trough", {"sticky": "nsew", "children": [
+            (element, {"sticky": "nsew"})]})])
+        style.configure(name, borderwidth=0, troughrelief="flat", troughcolor=CARD, background=CARD)
+    style.configure("Page.Vertical.TScrollbar", troughcolor=BG, background=BG)
 
 
 def configure_switch(style, picture):
@@ -347,7 +373,7 @@ def _scroll_under_pointer(event):
 def scroll_page(parent, *, expand=False):
     """Let the content request its height, with a viewport minimum for tall screens."""
     canvas = tk.Canvas(parent, bg=BG, highlightthickness=0, yscrollincrement=24)
-    scroll = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+    scroll = ttk.Scrollbar(parent, orient="vertical", style="Page.Vertical.TScrollbar", command=canvas.yview)
     canvas.configure(yscrollcommand=scroll.set)
     canvas.pack(side="left", fill="both", expand=True)
     layout = tk.Frame(canvas, bg=BG)

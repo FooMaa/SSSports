@@ -318,3 +318,40 @@ class DesktopSyncTests(unittest.TestCase):
             self.assertFalse(app.key_saved)
             self.assertIn("до выхода", hint.cget("text"))
         self.assertFalse(self.callbacks)
+
+    def test_slim_scrollbars_drag_and_page_in_both_directions(self):
+        root = self.app.root
+        frame = tk.Frame(root)
+        frame.place(x=20, y=20)
+        canvas = tk.Canvas(frame, width=320, height=240, scrollregion=(0, 0, 1600, 1200))
+        canvas.grid(row=0, column=0)
+        right = ui.ttk.Scrollbar(frame, style="Page.Vertical.TScrollbar", command=canvas.yview)
+        right.grid(row=0, column=1, sticky="ns")
+        bottom = ui.ttk.Scrollbar(frame, orient="horizontal", command=canvas.xview)
+        bottom.grid(row=1, column=0, sticky="ew")
+        canvas.configure(yscrollcommand=right.set, xscrollcommand=bottom.set)
+        root.update()
+
+        for bar, view in ((right, canvas.yview), (bottom, canvas.xview)):
+            def point(offset):
+                # The transparent margin also accepts a drag.
+                return dict(x=1, y=offset) if bar is right else dict(x=offset, y=1)
+
+            self.assertTrue(bar.identify(**point(8)).endswith("thumb"))
+            self.assertTrue(bar.identify(**point(210)).endswith("trough"))
+            bar.event_generate("<ButtonPress-1>", **point(8))
+            bar.event_generate("<B1-Motion>", **point(54))
+            bar.event_generate("<ButtonRelease-1>", **point(54))
+            root.update()
+            first = view()[0]
+            self.assertGreater(first, 0)
+            bar.event_generate("<ButtonPress-1>", **point(210))
+            bar.event_generate("<ButtonRelease-1>", **point(210))
+            root.update()
+            self.assertGreater(view()[0], first)
+
+        canvas.configure(scrollregion=(0, 0, 80, 60))
+        root.update()
+        for bar in (right, bottom):
+            self.assertTrue(bar.instate(["disabled"]))
+        self.assertFalse(self.callbacks)
